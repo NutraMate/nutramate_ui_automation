@@ -1,0 +1,72 @@
+doc_status: false
+step_1:
+  action: "_step1__on_kroll_screen"
+  required: true
+  status: false
+  message: "Found Kroll screen"
+  error_message: "Could not find Kroll screen"
+  description: "Check if Kroll screen is visible"
+step_2:
+  action: "_step2__update_kroll_coordinates"
+  required: true
+  status: false
+  message: "Collect Kroll windows coordinates"
+  error_message: "Could not collect Kroll windows coordinates"
+  description: "Collect Kroll windows coordinates"
+step_3:
+  action: "_step3__select_patient"
+  required: true
+  status: false
+  message: "Selected patient"
+  error_message: "Could not select patient"
+  description: "Select patient"
+step_4:
+  action: "_step4__get_patient_details"
+  required: false
+  status: false
+  message: "Got patient details"
+  error_message: "Could not get patient details"
+  description: "Get patient details"
+step_5:
+  action: "_step5__select_doctor"
+  required: true
+  status: false
+  message: "Selected doctor"
+  error_message: "Could not select doctor"
+  description: "Select doctor"
+step_6:
+  action: "_step6__select_rx"
+  rx_status: {}
+  required: true
+  status: false
+  message: "Selected Rx"
+  error_message: "Could not select Rx"
+  description: "Select Rx"
+step_7:
+  action: "_step7__get_rx_pack_size"
+  required: false
+  status: false
+  message: "Got Rx pack size"
+  error_message: "Could not get Rx pack size"
+  description: "Get Rx pack size"
+step_8:
+  action: "_step8__select_existed_rx"
+  required: false
+  status: false
+  message: "Selected existed Rx"
+  error_message: "Could not select existed Rx"
+  description: "Select existed Rx"
+step_9:
+  action: "_step9__rx_usage_update"
+  required: true
+  status: false
+  message: "Updated Rx usage"
+  error_message: "Could not update Rx usage"
+  description: "Update Rx usage"
+step_10:
+  action: "_step10__upload_pres_file"
+  required: true
+  status: false
+  message: "Uploaded prescription file"
+  error_message: "Could not upload prescription file"
+  description: "Upload prescription file"

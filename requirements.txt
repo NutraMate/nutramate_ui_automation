@@ -1,0 +1,5 @@
+furl
+requests
+pillow
+pyautogui
+PyYAML
