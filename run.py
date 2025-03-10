@@ -7,4 +7,7 @@ except (ImportError, ModuleNotFoundError):
 if __name__ == "__main__":
     
     prescription_folder = r"I:\NutraMateAI\UIAgent\storage\1"
-    kroll = KrollUploadPrescription(prescription_folder, start_over=False)
+    prescription_folder = r"C:\Users\Rx\AppData\Roaming\NedAI\NutramateUIAgent\storage\sample3"
+    kroll = KrollUploadPrescription(prescription_folder, start_over=True)
+    ui_response = kroll.execute()
+    print(ui_response)

@@ -27,8 +27,10 @@ def call_ui_analysis(screenshot, details: dict[str, Any]) -> dict[str, Any]:
         
     try:
         # Use context manager for automatic cleanup
+        screenshot = screenshot.convert("L")
         with io.BytesIO() as image_io:
-            screenshot.save(image_io, format="JPEG", quality=85, optimize=True)
+            screenshot.save(image_io, format="JPEG", optimize=True)
+            screenshot.save("screenshot.jpg")
             image_io.seek(0)
             
             files = {"screenshot": ("screenshot.jpg", image_io, "image/jpeg")}
@@ -92,7 +94,7 @@ class UIAnalysis:
     def on_which_screen(self, return_params):
         st_time = time.time()
         request = self.request_format(
-            operation="on_correct_screen",
+            operation="on_which_screen",
             return_params=return_params,
         )
         response = call_ui_analysis(self.image, request)
