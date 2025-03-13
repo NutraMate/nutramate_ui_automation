@@ -10,8 +10,6 @@ import requests
 from . import SCREEN_ANALYSIS_URL as URL
 
 
-
-
 def call_ui_analysis(screenshot, details: dict[str, Any]) -> dict[str, Any]:
     """Call UI analysis API with screenshot and details.
     
@@ -30,7 +28,7 @@ def call_ui_analysis(screenshot, details: dict[str, Any]) -> dict[str, Any]:
         screenshot = screenshot.convert("L")
         with io.BytesIO() as image_io:
             screenshot.save(image_io, format="JPEG", optimize=True)
-            screenshot.save("screenshot.jpg")
+            # screenshot.save("screenshot.jpg")
             image_io.seek(0)
             
             files = {"screenshot": ("screenshot.jpg", image_io, "image/jpeg")}

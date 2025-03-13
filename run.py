@@ -4,6 +4,14 @@ except (ImportError, ModuleNotFoundError):
     from automation_engine.kroll_upload_prescription import KrollUploadPrescription
 
 
+def upload(prescription_folder, start_over=True):
+
+    process_instance = KrollUploadPrescription(prescription_folder, start_over)
+    result = process_instance.execute()
+
+    return result
+
+
 if __name__ == "__main__":
     
     prescription_folder = r"I:\NutraMateAI\UIAgent\storage\1"
