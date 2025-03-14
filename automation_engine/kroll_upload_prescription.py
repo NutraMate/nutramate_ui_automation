@@ -145,6 +145,7 @@ class KrollUploadPrescription:
 
             process_end_time = time.time() - process_start_time
             self.logging.info(f"Process completed in {process_end_time} seconds.")
+            self.automation_flow["doc_status"] = True
             
             return self._return_response("Process completed successfully.", return_type="info")
         except Exception as e:
@@ -433,10 +434,10 @@ class KrollUploadPrescription:
         sub_step_status, sub_step_message = self._upload_pres_file(retry)
         if not sub_step_status:
             return sub_step_status, sub_step_message
-        self.ui_action.sleep(1)
 
         # save prescription
         for _ in range(retry):
+            self.ui_action.sleep(2)
             current_screen = self._on_which_screen()
             if current_screen == "drop_off":
                 self.ui_action.ctrl_hotkey("d")
@@ -692,7 +693,7 @@ class KrollUploadPrescription:
             days = str(rx_data["Days"])
             auth_qty = format(float(qty) + float(refills), ".2f")
 
-        fill_status = rx_data.get("Fill-Status", "fill").lower()
+        rx_status = rx_data.get("Rx-Status", "fill").lower()
         
         self.logging.info(f"DISP QTY: {qty}")
         self.logging.info(f"Refills: {refills}")
@@ -716,7 +717,7 @@ class KrollUploadPrescription:
         
         self.ui_action.action("tab")
         self.ui_action.action("tab")
-        for char in fill_status:
+        for char in rx_status:
             self.ui_action.action(char)
 
     def _upload_pres_file(self, retry: int = 2) -> tuple[bool, str]:
@@ -737,11 +738,12 @@ class KrollUploadPrescription:
                 
         script_x, script_y = upload_button
         self.ui_action.click_at(script_x, script_y)
-        self.ui_action.sleep(0.5)
+        self.ui_action.sleep(1)
         # self.ui_action.sleep(60)
 
-        self._handle_pop_ups(search_for=["cancel", "no", "ok"], screen_section="lower_half", timeout=30, sleep=3)
-        
+        self._handle_pop_ups(search_for=["cancel", "no", "ok"], screen_section="lower_half", timeout=15, sleep=3)
+        self._handle_pop_ups(search_for=["ok"], screen_section="right_half", timeout=15, sleep=1)
+
         for _ in range(retry):
             current_screen = self._on_which_screen()
             if current_screen == "upload_prescription":
@@ -752,6 +754,7 @@ class KrollUploadPrescription:
                 self.ui_action.write_text(
                     text=self.prescription_path, action="enter"
                 )
+                self.ui_action.sleep(0.5)
                 self.ui_action.ctrl_hotkey("s")
 
                 step_status = True
