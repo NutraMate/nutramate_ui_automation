@@ -13,9 +13,16 @@ def upload(prescription_folder, start_over=True):
 
 
 if __name__ == "__main__":
-    
-    prescription_folder = r"I:\NutraMateAI\UIAgent\storage\1"
-    prescription_folder = r"C:\Users\Rx\AppData\Roaming\NedAI\NutramateUIAgent\storage\sample3"
+
+
+
+
+
+    print(f"Taskbar Height: {get_taskbar_height()} pixels")
+
+    exit()
+    # prescription_folder = r"I:\NutraMateAI\UIAgent\storage\1"
+    prescription_folder = r"C:\Users\Rx\AppData\Roaming\NedAI\NutramateUIAgent\storage\13Mar2025\sample1.pdf"
     kroll = KrollUploadPrescription(prescription_folder, start_over=True)
     ui_response = kroll.execute()
     print(ui_response)
