@@ -41,7 +41,7 @@ def get_taskbar_height():
 
 class KrollUploadPrescription:
 
-    def __init__(self, prescription_folder: Path, start_over: bool = True):
+    def __init__(self, prescription_folder: str, start_over: bool = True):
         
         prescription_logs_file = os.path.join(prescription_folder, "logs.log")
         prescription_flow_file = os.path.join(prescription_folder, "automation_flow_config.yml")
