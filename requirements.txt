@@ -3,4 +3,5 @@ numpy
 requests
 pillow
 pyautogui
+pymupdf
 PyYAML

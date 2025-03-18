@@ -11,7 +11,6 @@ from ctypes import wintypes
 
 import numpy as np
 
-from pathlib import Path
 from typing import Any
 
 from .logger import Logger
@@ -483,6 +482,14 @@ class KrollUploadPrescription:
 
         self.ui_action.sleep(0.5)
         current_screen = self._on_which_screen()
+        for _ in range(retry):
+            if current_screen == "unknown":
+                self.ui_action.sleep(0.5)
+                current_screen = self._on_which_screen()
+                continue
+            else:
+                break
+
         if current_screen == "drop_off":
             self.logging.info(f"Found RX directly using - {rx_search}.")
             step_status = True
