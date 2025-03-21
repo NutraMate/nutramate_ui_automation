@@ -83,7 +83,8 @@ class CollectInboundData:
 
             # Step 3: Send documents to AWS and move correct documents into work folder
             self.logging.info("Step 3: Creating work item.")
-            step_status, step_message, pres_documents = self._step3__create_work_item(inbound_documents, retry)
+            step_status, step_message, pres_documents, work_item = self._step3__create_work_item(inbound_documents,
+                                                                                                 retry)
             if not step_status:
                 return self._return_response(step_message, return_type="error", alt_key=False)
             self.logging.info(f"Step 3 Completed!")
@@ -92,7 +93,7 @@ class CollectInboundData:
             process_end_time = time.time() - process_start_time
             self.logging.info(f"Process completed in {process_end_time} seconds.")
 
-            return self._return_response("Process completed successfully.", return_type="info", alt_key=False)
+            return self._return_response(work_item, return_type="info", alt_key=False)
         except Exception as e:
             return self._return_response(e, return_type="error")
 
@@ -288,9 +289,10 @@ class CollectInboundData:
         step_status = True
         return step_status, "", inbound_documents
 
-    def _step3__create_work_item(self, inbound_documents, retry: int = 2) -> tuple[bool, str, list]:
+    def _step3__create_work_item(self, inbound_documents, retry: int = 2) -> tuple[bool, str, list, str]:
         step_status = False
         pres_documents = []
+        work_id = ""
 
         server_status = False
         for _ in range(retry):
@@ -300,7 +302,7 @@ class CollectInboundData:
 
         if not server_status:
             return (step_status, "Unable to connect to the server. If the issue persists, please contact support.",
-                    pres_documents)
+                    pres_documents, work_id)
 
         timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M")
         work_id = f"WorkItem_{timestamp}"
@@ -352,10 +354,10 @@ class CollectInboundData:
 
         if not len(pres_documents):
             shutil.rmtree(work_id_path)
-            return step_status, "No prescription found in this inbound batch.", inbound_documents
+            return step_status, "No prescription found in this inbound batch.", inbound_documents, work_id
 
         step_status = True
-        return step_status, "", pres_documents
+        return step_status, "", pres_documents, work_id
 
     def _find_words_positions(
             self, search_for: list, screen_section: str = "full", screen_data=0, right_node=0
