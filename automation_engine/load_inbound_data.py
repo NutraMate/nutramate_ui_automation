@@ -1,18 +1,25 @@
 import os
 import time
 import fitz
+import json
+import shutil
+import base64
 import string
 import random
 import ctypes
+import requests
 import traceback
 
 import numpy as np
 
 from ctypes import wintypes
+from datetime import datetime
 
 from .logger import Logger
 from .ui_actions import UIAction
 from .ui_analysis import UIAnalysis
+
+from . import RXS_EXTRACTOR_URL, USE_GPT
 
 
 def get_taskbar_height():
@@ -31,15 +38,18 @@ def get_taskbar_height():
 
 class CollectInboundData:
 
-    def __init__(self, storage_folder: str):
-        os.makedirs(storage_folder, exist_ok=True)
-        logs_file = os.path.join(storage_folder, "logs.log")
+    def __init__(self, inbound_storage_folder: str, work_storage_folder: str):
+        os.makedirs(inbound_storage_folder, exist_ok=True)
+        os.makedirs(work_storage_folder, exist_ok=True)
+        logs_file = os.path.join(inbound_storage_folder, "logs.log")
 
         self.logging = Logger(logs_file)
-        self.logging.info(f"Inbound Storage: {storage_folder}")
+        self.logging.info(f"Inbound Storage: {inbound_storage_folder}")
+        self.logging.info(f"Work Storage: {work_storage_folder}")
         self.logging.info(f"Logs File: {logs_file}")
 
-        self.storage_folder = storage_folder
+        self.inbound_storage_folder = inbound_storage_folder
+        self.work_storage_folder = work_storage_folder
 
         self.ui_action = UIAction(self.logging)
 
@@ -65,15 +75,24 @@ class CollectInboundData:
 
             # Step 2: Open patient profile
             self.logging.info("Step 2: Load Inbound data.")
-            step_status, step_message = self._step2__load_inbound_docs(retry)
+            step_status, step_message, inbound_documents = self._step2__load_inbound_docs(retry)
             if not step_status:
                 return self._return_response(step_message, return_type="error")
             self.logging.info(f"Step 2 Completed!")
+            self.ui_action.alt_hotkey("tab")
+
+            # Step 3: Send documents to AWS and move correct documents into work folder
+            self.logging.info("Step 3: Creating work item.")
+            step_status, step_message, pres_documents = self._step3__create_work_item(inbound_documents, retry)
+            if not step_status:
+                return self._return_response(step_message, return_type="error", alt_key=False)
+            self.logging.info(f"Step 3 Completed!")
+            self.logging.info(f"Number of prescriptions found: {len(pres_documents)}")
 
             process_end_time = time.time() - process_start_time
             self.logging.info(f"Process completed in {process_end_time} seconds.")
 
-            return self._return_response("Process completed successfully.", return_type="info")
+            return self._return_response("Process completed successfully.", return_type="info", alt_key=False)
         except Exception as e:
             return self._return_response(e, return_type="error")
 
@@ -155,8 +174,9 @@ class CollectInboundData:
         return (step_status,
                 "not able to open kroll window, please place it next to ui so with alt+tab it can be accessed.")
 
-    def _step2__load_inbound_docs(self, retry: int = 2) -> tuple[bool, str]:
+    def _step2__load_inbound_docs(self, retry: int = 2) -> tuple[bool, str, list]:
         step_status = False
+        inbound_documents = []
 
         # 1. select inbound
         search_for = ["inbound docs"]
@@ -169,7 +189,7 @@ class CollectInboundData:
                 break
 
         if not len(inbound_pos):
-            return step_status, "Unable to find upload inbound documents button."
+            return step_status, "Unable to find upload inbound documents button.", inbound_documents
 
         self.logging.info(f"Found upload script button @ {inbound_pos}")
 
@@ -188,11 +208,10 @@ class CollectInboundData:
         self.ui_action.action("tab")
         self.ui_action.action("tab")
 
-        inbound_documents = []
         number_of_docs = 0
         while True:
             random_doc_name = f"{self._generate_random_name()}.pdf"
-            current_doc_path = os.path.join(self.storage_folder, random_doc_name)
+            current_doc_path = os.path.join(self.inbound_storage_folder, random_doc_name)
 
             self.ui_action.ctrl_hotkey("p")
             for char in "micro":
@@ -210,7 +229,7 @@ class CollectInboundData:
 
                 if not print_to_pdf:
                     return step_status, ("Unable to select `Microsoft Print to PDF`, "
-                                         "ensure required package ins installed.")
+                                         "ensure required package ins installed."), inbound_documents
 
             self.ui_action.action("enter")
             self.ui_action.sleep(1)
@@ -264,10 +283,79 @@ class CollectInboundData:
                 if word["word"] in search_for and len(word["positions"]):
                     continue
 
-            return step_status, "Unable to find upload inbound documents button again."
+            return step_status, "Unable to find upload inbound documents button again.", inbound_documents
 
         step_status = True
-        return step_status, ""
+        return step_status, "", inbound_documents
+
+    def _step3__create_work_item(self, inbound_documents, retry: int = 2) -> tuple[bool, str, list]:
+        step_status = False
+        pres_documents = []
+
+        server_status = False
+        for _ in range(retry):
+            server_status = self._check_server_status()
+            if server_status:
+                break
+
+        if not server_status:
+            return (step_status, "Unable to connect to the server. If the issue persists, please contact support.",
+                    pres_documents)
+
+        timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M")
+        work_id = f"WorkItem_{timestamp}"
+        work_id_path = os.path.join(self.work_storage_folder, work_id)
+        os.makedirs(work_id_path, exist_ok=True)
+        self.logging.info(f"Created work item: {work_id_path}")
+
+        for document_path in inbound_documents:
+
+            extracted_data = self._extract_document_data(document_path)
+            medicines = extracted_data.get("Medicine-Details", [])
+
+            if len(medicines):
+                document_full_name = os.path.split(document_path)[-1]
+                document_name = document_full_name.split(".")[0]
+                document_folder = os.path.join(work_id_path, document_name)
+                os.makedirs(document_folder, exist_ok=True)
+
+                sample_path = os.path.join(document_folder, document_full_name)
+                extracted_path = os.path.join(document_folder, "extraction.json")
+                prescription_path = os.path.join(document_folder, "prescription.json")
+                pdf_path = os.path.join(document_folder, "sample.pdf")
+
+                # move original sample
+                shutil.copy(document_path, sample_path)
+
+                # save pdf version of sample from extraction
+                if "PDF" in extracted_data.keys():
+                    pdf_base64 = extracted_data.get("PDF", "").strip()
+                    if len(pdf_base64):
+                        pdf_data = base64.b64decode(pdf_base64)
+
+                        with open(pdf_path, 'wb') as pdf_file:
+                            pdf_file.write(pdf_data)
+
+                    extracted_data.pop("PDF", None)
+
+                # save extracted data in json format
+                with open(extracted_path, "w") as fd:
+                    json.dump(extracted_data, fd, indent=4)
+
+                # save extracted data in json format as prescription data
+                with open(prescription_path, "w") as fd:
+                    json.dump(extracted_data, fd, indent=4)
+
+                pres_documents.append(sample_path)
+
+            os.remove(document_path)
+
+        if not len(pres_documents):
+            shutil.rmtree(work_id_path)
+            return step_status, "No prescription found in this inbound batch.", inbound_documents
+
+        step_status = True
+        return step_status, "", pres_documents
 
     def _find_words_positions(
             self, search_for: list, screen_section: str = "full", screen_data=0, right_node=0
@@ -310,13 +398,14 @@ class CollectInboundData:
 
         return screen_name
 
-    def _return_response(self, message: str | Exception, return_type: str = "error") -> dict:
+    def _return_response(self, message: str | Exception, return_type: str = "error", alt_key=True) -> dict:
 
         log_function = getattr(self.logging, return_type, None)
         log_function(message)
         self.logging.save_log()
 
-        self.ui_action.alt_hotkey("tab")
+        if alt_key:
+            self.ui_action.alt_hotkey("tab")
 
         error_details = {}
         if return_type == "error" and not isinstance(message, str):
@@ -412,3 +501,22 @@ class CollectInboundData:
         else:
             arr = arr.reshape(pix.height, pix.width)
         return arr
+
+    @staticmethod
+    def _check_server_status():
+        response = requests.get(RXS_EXTRACTOR_URL)
+        if response.status_code == 200:
+            return True
+        else:
+            return False
+
+    @staticmethod
+    def _extract_document_data(file_path):
+        with open(file_path, 'rb') as file:
+            response = requests.post(
+                RXS_EXTRACTOR_URL,
+                data={"use_gpt": USE_GPT},
+                files={"prescription_file": file}
+            )
+
+        return response.json() if response.status_code == 201 else {}

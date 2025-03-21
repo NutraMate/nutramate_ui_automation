@@ -27,8 +27,9 @@ def main(execute_action="upload_prescription"):
 
         base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         inbound_storage = os.path.join(base_dir, "inbound_storage")
+        work_storage = os.path.join(base_dir, "storage")
 
-        inbound = CollectInboundData(inbound_storage)
+        inbound = CollectInboundData(inbound_storage, work_storage)
         response = inbound.execute()
         print(response)
 
