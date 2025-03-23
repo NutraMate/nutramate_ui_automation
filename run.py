@@ -19,7 +19,8 @@ def upload(prescription_folder, start_over=True):
 def main(execute_action="upload_prescription"):
     if execute_action:
         # prescription_folder = r"I:\NutraMateAI\UIAgent\storage\1"
-        pres_folder = r"C:\Users\Rx\AppData\Roaming\NedAI\NutramateUIAgent\storage\13Mar2025\sample1.pdf"
+        # pres_folder = r"C:\Users\Rx\AppData\Roaming\NedAI\NutramateUIAgent\storage\13Mar2025\sample1.pdf"
+        pres_folder = r"C:\Users\kroll.KFP\AppData\Roaming\NedAI\NutramateUIAgent\storage\TestWorker\Sample8.tiff"
         kroll = KrollUploadPrescription(pres_folder, start_over=True)
         response = kroll.execute()
         print(response)

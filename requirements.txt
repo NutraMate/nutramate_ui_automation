@@ -5,3 +5,4 @@ pillow
 pyautogui
 pymupdf
 PyYAML
+pywin32

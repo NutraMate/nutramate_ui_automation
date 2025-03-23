@@ -6,34 +6,20 @@ import shutil
 import base64
 import string
 import random
-import ctypes
 import requests
 import traceback
 
 import numpy as np
 
-from ctypes import wintypes
+from pathlib import Path
 from datetime import datetime
 
 from .logger import Logger
 from .ui_actions import UIAction
 from .ui_analysis import UIAnalysis
+from .win_software_controller import WinSoftwareManager
 
-from . import RXS_EXTRACTOR_URL, USE_GPT
-
-
-def get_taskbar_height():
-    user32 = ctypes.windll.user32
-    rect = wintypes.RECT()
-
-    # Get taskbar handle
-    taskbar_hwnd = ctypes.windll.user32.FindWindowW("Shell_TrayWnd", None)
-    if taskbar_hwnd:
-        ctypes.windll.user32.GetWindowRect(taskbar_hwnd, ctypes.byref(rect))
-        screen_height = user32.GetSystemMetrics(1)  # Total screen height
-        return screen_height - rect.top  # Taskbar height
-
-    return False
+from . import RXS_EXTRACTOR_URL, USE_GPT, KROLL_TITLE, SCRIPT_TITLE
 
 
 class CollectInboundData:
@@ -55,6 +41,7 @@ class CollectInboundData:
 
         self.kr_x, self.kr_y = 0, 0
         self.kr_size = []
+        self.default_retry = 2
 
     def execute(self):
         try:
@@ -67,15 +54,14 @@ class CollectInboundData:
             # Step 1: Open Kroll software and collect window details
             self.logging.info("Step 1: Open Kroll software and collect window details.")
 
-            retry = 5
-            step_status, step_message = self._step1__open_kroll_window(retry)
+            step_status, step_message = self._step1__open_kroll_window()
             if not step_status:
                 return self._return_response(step_message, return_type="error")
             self.logging.info(f"Step 1 Completed!")
 
             # Step 2: Open patient profile
             self.logging.info("Step 2: Load Inbound data.")
-            step_status, step_message, inbound_documents = self._step2__load_inbound_docs(retry)
+            step_status, step_message, inbound_documents = self._step2__load_inbound_docs()
             if not step_status:
                 return self._return_response(step_message, return_type="error")
             self.logging.info(f"Step 2 Completed!")
@@ -83,8 +69,7 @@ class CollectInboundData:
 
             # Step 3: Send documents to AWS and move correct documents into work folder
             self.logging.info("Step 3: Creating work item.")
-            step_status, step_message, pres_documents, work_item = self._step3__create_work_item(inbound_documents,
-                                                                                                 retry)
+            step_status, step_message, pres_documents, work_item = self._step3__create_work_item(inbound_documents)
             if not step_status:
                 return self._return_response(step_message, return_type="error", alt_key=False)
             self.logging.info(f"Step 3 Completed!")
@@ -97,50 +82,18 @@ class CollectInboundData:
         except Exception as e:
             return self._return_response(e, return_type="error")
 
-    def _step1__open_kroll_window(self, retry: int = 2) -> tuple[bool, str]:
+    def _step1__open_kroll_window(self) -> tuple[bool, str]:
 
-        def _update_kroll_coordinates() -> tuple[bool, str]:
+        step_status = False
 
-            inner_step_status = False
+        manager = WinSoftwareManager(keyword=KROLL_TITLE, logger=self.logging)
+        manager.get_all_titles()
+        try:
+            hwnd = manager.open_software()
+            manager.center_window(hwnd)
+            (starting_coors, win_width, win_height) = manager.get_window_geometry(hwnd)
 
-            search_for = ["start screen"]  # "f7 - doctor", "counsel rx"
-            search_result = self._find_words_positions(search_for, screen_section="quad_1")
-
-            start_screen_pos = None
-            # end_screen_x, end_screen_y = None, None
-            for word in search_result:
-                if word["word"] == "start screen" and len(word["positions"]):
-                    start_screen_pos = word["positions"][0]["pos_details"]["position"]
-
-                # if word["word"] == "f7 - doctor" and len(word["positions"]):
-                #     end_screen_x = word["positions"][0]["pos_details"]["position"][0]
-                #
-                # if word["word"] == "counsel rx" and len(word["positions"]):
-                #     end_screen_y = word["positions"][0]["pos_details"]["position"][1]
-
-            if start_screen_pos is None:
-                return inner_step_status, "unable to locate starting of kroll window, please contact support."
-
-            screenshot = self.ui_action.full_screenshot()
-            win_width, win_height = screenshot.size
-
-            margin_x = 0.05 * win_width
-            margin_y = 0.02 * win_height
-
-            kr_x, kr_y = start_screen_pos
-            kr_x = int(kr_x - margin_x)
-            kr_y = int(kr_y - margin_y)
-
-            end_screen_x = win_width - kr_x
-            win_width = int(end_screen_x - kr_x)
-
-            end_screen_y = win_height - kr_y
-            taskbar_h = get_taskbar_height()
-            if not taskbar_h:
-                taskbar_h = 60
-            self.logging.info(f"Taskbar height: {taskbar_h}")
-            win_height = int(end_screen_y - kr_y - taskbar_h)
-
+            kr_x, kr_y = starting_coors
             self.kr_size = [win_width, win_height]
 
             self.ui_action.kr_w = win_width
@@ -149,34 +102,26 @@ class CollectInboundData:
             self.kr_x, self.kr_y = self.ui_action.kr_x, self.ui_action.kr_y = kr_x, kr_y
 
             self.logging.info(f"Kroll window coordinates: {((self.kr_x, self.kr_y), self.kr_size)}")
-            inner_step_status = True
+        except Exception:
+            return step_status, "kroll window is not opened, kindly open and login into kroll"
 
-            return inner_step_status, ""
+        self.ui_action.alt_hotkey("x")
+        current_screen = self._get_current_screen(looking_for=["alt_drug_profile", "kroll_screen"])
 
-        step_status = False
-
-        for _ in range(retry):
+        if current_screen == "alt_drug_profile":
+            self.ui_action.action("esc")
             self.ui_action.alt_hotkey("x")
-            self.ui_action.sleep(0.5)
-            current_screen = self._on_which_screen()
-            if current_screen == "kroll_screen":
+            current_screen = self._get_current_screen(looking_for=["kroll_screen"])
 
-                sub_step_status, sub_step_message = _update_kroll_coordinates()
-                if not sub_step_status:
-                    return step_status, sub_step_message
+        if current_screen == "kroll_screen":
+            step_status = True
+            return step_status, ""
 
-                step_status = True
+        return step_status, "not able to find kroll window, please open and login into kroll."
 
-                return step_status, ""
-            elif current_screen == "alt_drug_profile":
-                self.ui_action.action("esc")
-                self.ui_action.sleep(0.5)
-
-        return (step_status,
-                "not able to open kroll window, please place it next to ui so with alt+tab it can be accessed.")
-
-    def _step2__load_inbound_docs(self, retry: int = 2) -> tuple[bool, str, list]:
+    def _step2__load_inbound_docs(self) -> tuple[bool, str, list]:
         step_status = False
+        retry = self.default_retry
         inbound_documents = []
 
         # 1. select inbound
@@ -213,8 +158,10 @@ class CollectInboundData:
         while True:
             random_doc_name = f"{self._generate_random_name()}.pdf"
             current_doc_path = os.path.join(self.inbound_storage_folder, random_doc_name)
+            self.ui_action.sleep(2)
 
             self.ui_action.ctrl_hotkey("p")
+            self.ui_action.sleep(1)
             for char in "micro":
                 self.ui_action.action(char)
 
@@ -246,8 +193,8 @@ class CollectInboundData:
                 if word["word"] in search_for and len(word["positions"]):
                     self.ui_action.action("left")
                     self.ui_action.action("enter")
-                    self.ui_action.sleep(1)
 
+            self.ui_action.sleep(1)
             if len(inbound_documents):
                 last_doc_path = inbound_documents[-1]
                 self.logging.info(f"Document Size: {len(inbound_documents)}")
@@ -265,32 +212,32 @@ class CollectInboundData:
             self.logging.info(f"Saved document: {current_doc_path}")
             inbound_documents.append(current_doc_path)
             number_of_docs += 1
-            self.ui_action.action("down")
-            if number_of_docs == 4:
-                break
 
             search_for = ["inbound docs"]
-            search_result = self._find_words_positions(search_for, screen_section="quad_2")
-            if len(search_result):
-                word = search_result[0]
-                if word["word"] in search_for and len(word["positions"]):
-                    continue
 
-            self.ui_action.sleep(2)
-            search_for = ["inbound docs"]
-            search_result = self._find_words_positions(search_for, screen_section="quad_2")
-            if len(search_result):
-                word = search_result[0]
-                if word["word"] in search_for and len(word["positions"]):
-                    continue
+            inbound_screen = False
+            for _ in range(retry):
+                search_result = self._find_words_positions(search_for, screen_section="quad_2")
+                if len(search_result):
+                    word = search_result[0]
+                    if word["word"] in search_for and len(word["positions"]):
+                        inbound_screen = True
+                        break
+
+            if inbound_screen:
+                self.ui_action.action("down")
+                # if number_of_docs == 4:
+                #     break
+                continue
 
             return step_status, "Unable to find upload inbound documents button again.", inbound_documents
 
         step_status = True
         return step_status, "", inbound_documents
 
-    def _step3__create_work_item(self, inbound_documents, retry: int = 2) -> tuple[bool, str, list, str]:
+    def _step3__create_work_item(self, inbound_documents) -> tuple[bool, str, list, str]:
         step_status = False
+        retry = self.default_retry
         pres_documents = []
         work_id = ""
 
@@ -310,6 +257,7 @@ class CollectInboundData:
         os.makedirs(work_id_path, exist_ok=True)
         self.logging.info(f"Created work item: {work_id_path}")
 
+        doc_ix = 1
         for document_path in inbound_documents:
 
             extracted_data = self._extract_document_data(document_path)
@@ -349,7 +297,11 @@ class CollectInboundData:
                     json.dump(extracted_data, fd, indent=4)
 
                 pres_documents.append(sample_path)
+                self.logging.info(f"Inbound Document #{doc_ix} moved to work item.")
+            else:
+                self.logging.info(f"Inbound Document #{doc_ix} is not valid prescription.")
 
+            doc_ix += 1
             os.remove(document_path)
 
         if not len(pres_documents):
@@ -383,7 +335,30 @@ class CollectInboundData:
 
         return search_result
 
+    def _get_current_screen(
+            self, looking_for: list = None, retry: int = 0, action_cmd: str = "", repeat_action: bool = False
+    ):
+
+        if not retry:
+            retry = self.default_retry
+
+        if len(action_cmd):
+            self.ui_action.action(action_cmd)
+        current_screen = self._on_which_screen()
+
+        for _ in range(retry):
+            if current_screen in looking_for:
+                break
+
+            if repeat_action and len(action_cmd):
+                self.ui_action.action(action_cmd)
+
+            current_screen = self._on_which_screen()
+
+        return current_screen
+
     def _on_which_screen(self, screen_section: str = "full") -> bool:
+        self.ui_action.sleep(0.5)
         win_corr = [self.kr_x, self.kr_y]
         rt_params = {}
 
@@ -407,7 +382,9 @@ class CollectInboundData:
         self.logging.save_log()
 
         if alt_key:
-            self.ui_action.alt_hotkey("tab")
+            manager = WinSoftwareManager(keyword=SCRIPT_TITLE, logger=self.logging)
+            manager.get_all_titles()
+            manager.open_software()
 
         error_details = {}
         if return_type == "error" and not isinstance(message, str):
@@ -421,12 +398,24 @@ class CollectInboundData:
                 "traceback": tb
             }
 
+        self._delete_inbound_documents()
         response = {
             return_type: message,
             "error_details": error_details
         }
 
         return response
+
+    def _delete_inbound_documents(self):
+        folder = Path(self.inbound_storage_folder)
+        deleted_count = 0
+        for pdf_file in folder.glob("*.pdf"):
+            try:
+                pdf_file.unlink()
+                deleted_count += 1
+            except Exception as e:
+                self.logging.info(f"Error deleting {pdf_file}: {e}")
+        self.logging.info(f"Total PDFs deleted: {deleted_count}")
 
     @staticmethod
     def _generate_random_name(length=5):

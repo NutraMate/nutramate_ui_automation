@@ -6,8 +6,6 @@ import json
 import time
 import shutil
 import traceback
-import ctypes
-from ctypes import wintypes
 
 import numpy as np
 
@@ -16,26 +14,15 @@ from typing import Any
 from .logger import Logger
 from .ui_actions import UIAction
 from .ui_analysis import UIAnalysis
+from .win_software_controller import WinSoftwareManager
+
+from . import KROLL_TITLE, SCRIPT_TITLE
 
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_FLOW_CONFIG = os.path.join(
     BASE_DIR, "configs", "patient_prescription_uploader_flow.yml"
 )
-
-
-def get_taskbar_height():
-    user32 = ctypes.windll.user32
-    rect = wintypes.RECT()
-
-    # Get taskbar handle
-    taskbar_hwnd = ctypes.windll.user32.FindWindowW("Shell_TrayWnd", None)
-    if taskbar_hwnd:
-        ctypes.windll.user32.GetWindowRect(taskbar_hwnd, ctypes.byref(rect))
-        screen_height = user32.GetSystemMetrics(1)  # Total screen height
-        return screen_height - rect.top  # Taskbar height
-
-    return False
 
 
 class KrollUploadPrescription:
@@ -60,28 +47,26 @@ class KrollUploadPrescription:
 
         self.ui_action = UIAction(self.logging)
 
-        self.kr_x, self.kr_y = (self.automation_flow["kroll_coordintes"]["x"],
-                                self.automation_flow["kroll_coordintes"]["y"])
-        self.kr_size = self.automation_flow["kroll_coordintes"]["size"]
+        self.kr_x, self.kr_y = (self.automation_flow["kroll_coordinates"]["x"],
+                                self.automation_flow["kroll_coordinates"]["y"])
+        self.kr_size = self.automation_flow["kroll_coordinates"]["size"]
 
         self.patient_nursing = False
         self.patient_age = 20
+
+        self.default_retry = 5
     
     def execute(self) -> dict:
         try:
             process_start_time = time.time()
             self.logging.info("***** Starting Automation *****")
-            # open kroll software - should be accessible as alt+tab
-            self.ui_action.alt_hotkey("tab")
-            self.ui_action.sleep(0.5)
 
             # Step 1: Open Kroll software and collect window details
             self.logging.info("Step 1: Open Kroll software and collect window details.")
             step1_details = self.automation_flow["step_1"]
             if not step1_details["status"]:
-                retry = step1_details["retry"]
                 method = getattr(self, step1_details["action"], None)
-                step_status, step_message = method(retry)
+                step_status, step_message = method()
                 if not step_status:
                     return self._return_response(step_message, return_type="error")
             self.logging.info(f"Step 1 Completed! {step1_details['message']}")
@@ -90,9 +75,8 @@ class KrollUploadPrescription:
             self.logging.info("Step 2: Select and open patient's profile and collect patient details.")
             step2_details = self.automation_flow["step_2"]
             if not step2_details["status"]:
-                retry = step2_details["retry"]
                 method = getattr(self, step2_details["action"], None)
-                step_status, step_message = method(retry)
+                step_status, step_message = method()
                 if not step_status:
                     return self._return_response(step_message, return_type="error")
                 step2_details["status"] = True
@@ -104,9 +88,8 @@ class KrollUploadPrescription:
             self.logging.info("Step 3: Select doctor")
             step3_details = self.automation_flow["step_3"]
             if not step3_details["status"]:
-                retry = step3_details["retry"]
                 method = getattr(self, step3_details["action"], None)
-                step_status, step_message = method(retry)
+                step_status, step_message = method()
                 if not step_status:
                     return self._return_response(step_message, return_type="error")
                 step3_details["status"] = True
@@ -128,16 +111,15 @@ class KrollUploadPrescription:
                 self.logging.info(f"Step 4: Selecting drug: {drug_data['Name']}")
                 
                 if not step4_details["status"]:
-                    retry = step4_details["retry"]
                     method = getattr(self, step4_details["action"], None)
-                    step_status, step_message = method(drug_data, retry)
+                    step_status, step_message = method(drug_data)
                     if not step_status:
                         return self._return_response(step_message, return_type="error")
                     step4_details["status"] = True
                 self.logging.info(f"Step 4 Completed! {step4_details['message']}")
                 del step4_details
 
-            # Step 5: Start Adjucation process
+            # Step 5: Start Adjudication process
             jd_call = self.pr_data["Adjudication-Decision"].lower()
             if jd_call != "ignore":
                 self.ui_action.sleep(1)
@@ -166,50 +148,18 @@ class KrollUploadPrescription:
         except Exception as e:
             return self._return_response(e, return_type="error")
     
-    def _step1__open_kroll_window(self, retry: int = 2) -> tuple[bool, str]:
+    def _step1__open_kroll_window(self) -> tuple[bool, str]:
 
-        def _update_kroll_coordinates() -> tuple[bool, str]:
-        
-            inner_step_status = False
+        step_status = False
 
-            search_for = ["start screen"]   # "f7 - doctor", "counsel rx"
-            search_result = self._find_words_positions(search_for, screen_section="quad_1")
-            
-            start_screen_pos = None
-            # end_screen_x, end_screen_y = None, None
-            for word in search_result:
-                if word["word"] == "start screen" and len(word["positions"]):
-                    start_screen_pos = word["positions"][0]["pos_details"]["position"]
+        manager = WinSoftwareManager(keyword=KROLL_TITLE, logger=self.logging)
+        manager.get_all_titles()
+        try:
+            hwnd = manager.open_software()
+            manager.center_window(hwnd)
+            (starting_coors, win_width, win_height) = manager.get_window_geometry(hwnd)
 
-                # if word["word"] == "f7 - doctor" and len(word["positions"]):
-                #     end_screen_x = word["positions"][0]["pos_details"]["position"][0]
-                #
-                # if word["word"] == "counsel rx" and len(word["positions"]):
-                #     end_screen_y = word["positions"][0]["pos_details"]["position"][1]
-
-            if start_screen_pos is None:
-                return inner_step_status, "unable to locate starting of kroll window, please contact support."
-
-            screenshot = self.ui_action.full_screenshot()
-            win_width, win_height = screenshot.size
-
-            margin_x = 0.05 * win_width
-            margin_y = 0.02 * win_height
-
-            kr_x, kr_y = start_screen_pos
-            kr_x = int(kr_x - margin_x)
-            kr_y = int(kr_y - margin_y)
-
-            end_screen_x = win_width - kr_x
-            win_width = int(end_screen_x - kr_x)
-
-            end_screen_y = win_height - kr_y
-            taskbar_h = get_taskbar_height()
-            if not taskbar_h:
-                taskbar_h = 60
-            self.logging.info(f"Taskbar height: {taskbar_h}")
-            win_height = int(end_screen_y - kr_y - taskbar_h)
-
+            kr_x, kr_y = starting_coors
             self.kr_size = [win_width, win_height]
 
             self.ui_action.kr_w = win_width
@@ -218,33 +168,24 @@ class KrollUploadPrescription:
             self.kr_x, self.kr_y = self.ui_action.kr_x, self.ui_action.kr_y = kr_x, kr_y
 
             self.logging.info(f"Kroll window coordinates: {((self.kr_x, self.kr_y), self.kr_size)}")
-            inner_step_status = True
+        except Exception:
+            return step_status, "kroll window is not opened, kindly open and login into kroll"
 
-            return inner_step_status, ""
+        self.ui_action.alt_hotkey("x")
+        current_screen = self._get_current_screen(looking_for=["alt_drug_profile", "kroll_screen"])
 
-        step_status = False
-
-        for _ in range(retry):
+        if current_screen == "alt_drug_profile":
+            self.ui_action.action("esc")
             self.ui_action.alt_hotkey("x")
-            self.ui_action.sleep(0.5)
-            current_screen = self._on_which_screen()
-            if current_screen == "kroll_screen":
+            current_screen = self._get_current_screen(looking_for=["kroll_screen"])
 
-                sub_step_status, sub_step_message = _update_kroll_coordinates()
-                if not sub_step_status:
-                    return step_status, sub_step_message
-                
-                step_status = True
+        if current_screen == "kroll_screen":
+            step_status = True
+            return step_status, ""
 
-                return step_status, "" 
-            elif current_screen == "alt_drug_profile":
-                self.ui_action.action("esc")
-                self.ui_action.sleep(0.5)
-
-        return (step_status,
-                "not able to open kroll window, please place it next to ui so with alt+tab it can be accessed.")
+        return step_status, "not able to find kroll window, please open and login into kroll."
         
-    def _step2__open_patient_profile(self, retry: int = 2) -> tuple[bool, str]:
+    def _step2__open_patient_profile(self) -> tuple[bool, str]:
         step_status = False
 
         # search patient using phn
@@ -252,16 +193,14 @@ class KrollUploadPrescription:
         if len(patient_phn):
             self.ui_action.write_text(text=patient_phn)
             self.ui_action.action(action="f3")
-            self.ui_action.sleep(0.5)
 
-            for _ in range(retry):
-                current_screen = self._on_which_screen()
-                if current_screen == "patient_profile":
-                    self.logging.info("Found patient using PHN.")
+            current_screen = self._get_current_screen(looking_for=["patient_profile"])
+            if current_screen == "patient_profile":
+                self.logging.info("Found patient using PHN.")
 
-                    self._handle_pop_ups(search_for=["ok"], screen_section="center_50%")
-                    step_status = True
-                    return step_status, ""
+                self._handle_pop_ups(search_for=["ok"], screen_section="center_50%")
+                step_status = True
+                return step_status, ""
         
         # search patient using name and dob
         self.ui_action.alt_hotkey("x")
@@ -274,43 +213,39 @@ class KrollUploadPrescription:
 
         self.ui_action.write_text(text=patient_name)
         self.ui_action.action(action="f3")
-        self.ui_action.sleep(0.5)
 
-        for _ in range(retry):
-            current_screen = self._on_which_screen()
-            if current_screen == "patient_profile":
-                self.logging.info("Found patient directly using patient name and dob")
+        current_screen = self._get_current_screen(looking_for=["patient_profile", "patient_search_list"])
+        if current_screen == "patient_profile":
+            self.logging.info("Found patient directly using patient name and dob")
 
-                self._handle_pop_ups(search_for=["ok"], screen_section="center_50%")
-                step_status = True
-                return step_status, ""
-            
-            elif current_screen == "patient_search_list":
-                crop_type = "upper_half"
-                col_checks = ["last name", "first name", "address", "city", "birth", "age", "phone"]
+            self._handle_pop_ups(search_for=["ok"], screen_section="center_50%")
+            step_status = True
+            return step_status, ""
 
-                phone = self.pr_data["Patient-Details"]["Phone"].lower()
-                dob = self.pr_data["Patient-Details"]["DOB"].lower()
-                address = self.pr_data["Patient-Details"]["Address"].lower()
-                rc_keys = [l_name, f_name, address, dob, phone]
+        elif current_screen == "patient_search_list":
+            crop_type = "upper_half"
+            col_checks = ["last name", "first name", "address", "city", "birth", "age", "phone"]
 
-                record_pos = self._record_from_table_data(
-                    col_checks, rc_keys, screen_section=crop_type, table_data=0
-                )
+            phone = self.pr_data["Patient-Details"]["Phone"].lower()
+            dob = self.pr_data["Patient-Details"]["DOB"].lower()
+            address = self.pr_data["Patient-Details"]["Address"].lower()
+            rc_keys = [l_name, f_name, address, dob, phone]
 
-                if len(record_pos):
-                    px, py = record_pos
-                    self.ui_action.double_click_at(px, py)
-                    self.ui_action.sleep(0.5)
+            record_pos = self._record_from_table_data(
+                col_checks, rc_keys, screen_section=crop_type, table_data=0
+            )
 
-                    for _ in range(retry):
-                        current_screen = self._on_which_screen()
-                        if current_screen == "patient_profile":
-                            self.logging.info("Found patient using patient details from search list.")
+            if len(record_pos):
+                px, py = record_pos
+                self.ui_action.double_click_at(px, py)
 
-                            self._handle_pop_ups(search_for=["ok"], screen_section="center_50%")
-                            step_status = True
-                            return step_status, ""
+                current_screen = self._get_current_screen(looking_for=["patient_profile"])
+                if current_screen == "patient_profile":
+                    self.logging.info("Found patient using patient details from search list.")
+
+                    self._handle_pop_ups(search_for=["ok"], screen_section="center_50%")
+                    step_status = True
+                    return step_status, ""
              
         return step_status, "No patient available with given details, please update right record in form."
 
@@ -335,11 +270,10 @@ class KrollUploadPrescription:
         self.logging.info(f"Patient is in Nursing Home: {self.patient_nursing}")
         self.logging.info(f"Patient Age: {self.patient_age}")
 
-    def _step3__select_doctor(self, retry: int = 2) -> tuple[bool, str]:
+    def _step3__select_doctor(self) -> tuple[bool, str]:
         step_status = False
 
         self.ui_action.action("f11")
-        self.ui_action.sleep(0.5)
 
         f_name = self.pr_data["Doctor-Details"]["First-Name"].lower()
         l_name = self.pr_data["Doctor-Details"]["Last-Name"].lower()
@@ -350,62 +284,48 @@ class KrollUploadPrescription:
 
         self.ui_action.ctrl_hotkey("o")
         self.ui_action.write_text(text=doctor_name, action="enter")
-        self.ui_action.sleep(0.5)
 
-        for _ in range(retry):
-            current_screen = self._on_which_screen()
-            if current_screen == "drop_off":
-                self.logging.info("Found doctor directly using name")
-                step_status = True
-                return step_status, ""
-            elif current_screen == "doctor_search_list":
+        current_screen = self._get_current_screen(looking_for=["drop_off", "doctor_search_list"])
 
-                crop_type = "upper_half"
-                col_checks = ["last name", "first name", "city", "prov", "phone"]
+        if current_screen == "drop_off":
+            self.logging.info("Found doctor directly using name")
+            step_status = True
+            return step_status, ""
+        elif current_screen == "doctor_search_list":
 
-                phone = self.pr_data["Doctor-Details"]["First-Name"].lower()
-                address = self.pr_data["Doctor-Details"]["First-Name"].lower()
-                rc_keys = [l_name, f_name, address, phone]
-                record_pos = self._record_from_table_data(
-                    col_checks, rc_keys, screen_section=crop_type, table_data=0
-                )
+            crop_type = "upper_half"
+            col_checks = ["last name", "first name", "city", "prov", "phone"]
 
-                if len(record_pos):
-                    px, py = record_pos
-                    self.ui_action.double_click_at(px, py)
-                    self.ui_action.action("f11")
-                    self.ui_action.sleep(0.5)
+            phone = self.pr_data["Doctor-Details"]["First-Name"].lower()
+            address = self.pr_data["Doctor-Details"]["First-Name"].lower()
+            rc_keys = [l_name, f_name, address, phone]
+            record_pos = self._record_from_table_data(
+                col_checks, rc_keys, screen_section=crop_type, table_data=0
+            )
 
-                    for _ in range(retry):
-                        current_screen = self._on_which_screen()
-                        if current_screen == "drop_off":
-                            self.logging.info("Found doctor using doctor details from search list.")
-                            step_status = True
-                            return step_status, ""
+            if len(record_pos):
+                px, py = record_pos
+                self.ui_action.double_click_at(px, py)
+                self.ui_action.action("f11")
+
+                current_screen = self._get_current_screen(looking_for=["drop_off"])
+                if current_screen == "drop_off":
+                    self.logging.info("Found doctor using doctor details from search list.")
+                    step_status = True
+                    return step_status, ""
 
         return step_status, "No doctor available with given details, please update right record in form."
 
-    def _step4__select_rx(self, rx_data: dict, retry: int = 2) -> tuple[bool, str]:
+    def _step4__select_rx(self, rx_data: dict) -> tuple[bool, str]:
         step_status = False
 
-        # check if on drop off-screen
-        tried = 0
-        max_retry = retry * 2
-        while True:
-            self.ui_action.action("f11")
-            current_screen = self._on_which_screen()
-            if current_screen == "drop_off":
-                break
-            elif current_screen == "alt_drug_profile":
-                self.ui_action.action("esc")
-                self.ui_action.sleep(0.5)
-                retry += 1
-            
-            if tried == retry or tried == max_retry:
-                break
-            
-            tried += 1
-        
+        current_screen = self._get_current_screen(
+            looking_for=["alt_drug_profile", "drop_off"], action_cmd="f11", repeat_action=True
+        )
+        if current_screen == "alt_drug_profile":
+            self.ui_action.action("esc")
+            current_screen = self._get_current_screen(looking_for=["drop_off"], action_cmd="f11", repeat_action=True)
+
         if current_screen != "drop_off":
             return step_status, "Not on drop off screen, please check the flow."
         
@@ -422,26 +342,26 @@ class KrollUploadPrescription:
         # select pack size if needed
         pack_size = 0
         if rx_data["Disp_In_Pack_Size"]:
-            sub_step_status, sub_step_message = self._select_rx(rx_data, retry)
+            sub_step_status, sub_step_message = self._select_rx(rx_data)
             if not sub_step_status:
                 return sub_step_status, sub_step_message
             
-            sub_step_status, sub_step_message, pack_size = self._get_rx_pack_size(retry)
+            sub_step_status, sub_step_message, pack_size = self._get_rx_pack_size()
             if not sub_step_status:
                 return sub_step_status, sub_step_message
             
             self.logging.info(f"Pack Size: {pack_size}")
         
-        # select exsisted rx
-        sub_step_status, sub_step_message, rx_existed = self._select_existed_rx(rx_data, retry)
+        # select existed rx
+        sub_step_status, sub_step_message, rx_existed = self._select_existed_rx(rx_data)
         if not sub_step_status:
             return sub_step_status, sub_step_message
         self.logging.info(f"RX Existed: {rx_existed}")
         if rx_existed:
-            self._step3__select_doctor(retry)
+            self._step3__select_doctor()
 
         # select new rx
-        sub_step_status, sub_step_message = self._select_rx(rx_data, retry)
+        sub_step_status, sub_step_message = self._select_rx(rx_data)
         if not sub_step_status:
             return sub_step_status, sub_step_message
                 
@@ -449,25 +369,24 @@ class KrollUploadPrescription:
         self._rx_usage_update(rx_data, pack_size)
                         
         # upload prescription file
-        sub_step_status, sub_step_message = self._upload_pres_file(retry)
+        sub_step_status, sub_step_message = self._upload_pres_file()
         if not sub_step_status:
             return sub_step_status, sub_step_message
 
         # save prescription
-        for _ in range(retry):
-            self.ui_action.sleep(2)
-            current_screen = self._on_which_screen()
-            if current_screen == "drop_off":
-                self.ui_action.ctrl_hotkey("d")
-                self.ui_action.ctrl_hotkey("s")
-                self.ui_action.sleep(0.5)
+        self.ui_action.sleep(2)
+        current_screen = self._get_current_screen(looking_for=["drop_off"])
+        if current_screen == "drop_off":
+            self.ui_action.ctrl_hotkey("d")
+            self.ui_action.ctrl_hotkey("s")
+            self.ui_action.sleep(0.5)
 
-                step_status = True
-                return step_status, ""
+            step_status = True
+            return step_status, ""
                 
         return step_status, "unable to upload prescription and save it, please contact support"
 
-    def _select_rx(self, rx_data: dict, retry: int = 2) -> tuple[bool, str]:
+    def _select_rx(self, rx_data: dict) -> tuple[bool, str]:
         step_status = False
 
         rx_name = rx_data["Name"]
@@ -480,15 +399,7 @@ class KrollUploadPrescription:
 
         self.ui_action.write_text(text=rx_search, action="enter")
 
-        self.ui_action.sleep(0.5)
-        current_screen = self._on_which_screen()
-        for _ in range(retry):
-            if current_screen == "unknown":
-                self.ui_action.sleep(0.5)
-                current_screen = self._on_which_screen()
-                continue
-            else:
-                break
+        current_screen = self._get_current_screen(looking_for=["drop_off", "drug_search_list"])
 
         if current_screen == "drop_off":
             self.logging.info(f"Found RX directly using - {rx_search}.")
@@ -510,24 +421,23 @@ class KrollUploadPrescription:
                 px, py = record_pos
                 self.ui_action.double_click_at(px, py)
 
-                for _ in range(retry):
-                    self.ui_action.action("f11")
-                    current_screen = self._on_which_screen()
-                    if current_screen == "drop_off":
-                        self.logging.info(f"Found RX using RX details from search list.")
-                        step_status = True
-                        return step_status, ""
+                self.ui_action.action("f11")
+                current_screen = self._get_current_screen(looking_for=["drop_off"])
+                if current_screen == "drop_off":
+                    self.logging.info(f"Found RX using RX details from search list.")
+                    step_status = True
+                    return step_status, ""
+
             else:
                 self.logging.info("Searching for alternative drug")
-                al_drug_status, al_drug_message = self._select_alternative_drug(retry)
+                al_drug_status, al_drug_message = self._select_alternative_drug()
                 if al_drug_status:
-                    for _ in range(retry):
-                        self.ui_action.action("f11")
-                        current_screen = self._on_which_screen()
-                        if current_screen == "drop_off":
-                            self.logging.info(f"Found RX using RX details from search list.")
-                            step_status = True
-                            return step_status, ""
+                    self.ui_action.action("f11")
+                    current_screen = self._get_current_screen(looking_for=["drop_off"])
+                    if current_screen == "drop_off":
+                        self.logging.info(f"Found alternative drug")
+                        step_status = True
+                        return step_status, ""
                         
                 else:
                     self.ui_action.action("esc")
@@ -539,146 +449,138 @@ class KrollUploadPrescription:
                 
         return step_status, "No RX available with given details, please update right record in form."
     
-    def _select_alternative_drug(self, retry: int = 2) -> tuple[bool, str]:
+    def _select_alternative_drug(self) -> tuple[bool, str]:
         step_status = False
 
         self.ui_action.ctrl_hotkey("a")
         self.ui_action.action("enter")
         self.ui_action.action("enter")
         self.ui_action.alt_hotkey("g")
-        self.ui_action.sleep(0.5)
 
-        for _ in range(retry):
-            current_screen = self._on_which_screen()
-            if current_screen == "alt_drug_profile":
-                
-                crop_type = "lower_half"
-                col_checks = ["din", "drug", "manufacturer", "unit cost", "on hand", "extra info"]
-                table_data = self._extract_table_data(col_checks, screen_section=crop_type)
+        current_screen = self._get_current_screen(looking_for=["alt_drug_profile"])
+        if current_screen == "alt_drug_profile":
 
-                if not table_data["num_of_rows"]:
-                    return step_status, "not able to find any alternative drug"
+            crop_type = "lower_half"
+            col_checks = ["din", "drug", "manufacturer", "unit cost", "on hand", "extra info"]
+            table_data = self._extract_table_data(col_checks, screen_section=crop_type)
 
-                row_text = {}
-                for col_info in table_data["table_data"]:
-                    if col_info["word"] in ["Unit Cost", "On Hand", "Extra Info"]:
-                        for row_key in col_info["rows"]:
-                            if row_key not in row_text:
-                                row_text[row_key] = [col_info["rows"][row_key]["text"]]
-                            else:
-                                row_text[row_key].append(col_info["rows"][row_key]["text"])
+            if not table_data["num_of_rows"]:
+                return step_status, "not able to find any alternative drug"
 
-                for row_key in row_text:
-                    row_text[row_key] = " ".join(row_text[row_key])
+            row_text = {}
+            for col_info in table_data["table_data"]:
+                if col_info["word"] in ["Unit Cost", "On Hand", "Extra Info"]:
+                    for row_key in col_info["rows"]:
+                        if row_key not in row_text:
+                            row_text[row_key] = [col_info["rows"][row_key]["text"]]
+                        else:
+                            row_text[row_key].append(col_info["rows"][row_key]["text"])
 
-                on_hand_data = {
-                    key: int(float(re.findall(r"\d+(?:\.\d+)?", text)[-1]))
-                    if re.findall(r"\d+(?:\.\d+)?", text)
-                    else 0
-                    for key, text in row_text.items()
-                }
+            for row_key in row_text:
+                row_text[row_key] = " ".join(row_text[row_key])
 
-                values = np.array(list(on_hand_data.values()))
-                keys = np.array(list(on_hand_data.keys()))
-                if len(values):
-                    max_value = np.max(values)
+            on_hand_data = {
+                key: int(float(re.findall(r"\d+(?:\.\d+)?", text)[-1]))
+                if re.findall(r"\d+(?:\.\d+)?", text)
+                else 0
+                for key, text in row_text.items()
+            }
 
-                    if max_value > 0:
-                        max_index = keys[np.argmax(values)]
-                        self.logging.info(
-                            f"Alternative Drug: Row with max non-zero value: {max_index}"
-                        )
-                        row_pos = []
-                        for col_info in table_data["table_data"]:
-                            if len(col_info["rows"][str(max_index)]["position"]):
-                                row_pos = col_info["rows"][str(max_index)]["position"]
-                                break
+            values = np.array(list(on_hand_data.values()))
+            keys = np.array(list(on_hand_data.keys()))
+            if len(values):
+                max_value = np.max(values)
 
-                        px, py = row_pos
-                        self.ui_action.click_at(px, py)
+                if max_value > 0:
+                    max_index = keys[np.argmax(values)]
+                    self.logging.info(
+                        f"Alternative Drug: Row with max non-zero value: {max_index}"
+                    )
+                    row_pos = []
+                    for col_info in table_data["table_data"]:
+                        if len(col_info["rows"][str(max_index)]["position"]):
+                            row_pos = col_info["rows"][str(max_index)]["position"]
+                            break
 
-                    self.ui_action.action("enter")
+                    px, py = row_pos
+                    self.ui_action.click_at(px, py)
 
-                    step_status = True
-                    return step_status, ""
-            
+                self.ui_action.action("enter")
+
+                step_status = True
+                return step_status, ""
+
         return step_status, "not able to find any alternative drug"
 
-    def _get_rx_pack_size(self, retry: int = 2) -> tuple[bool, str, float]:
+    def _get_rx_pack_size(self) -> tuple[bool, str, float]:
         step_status = False
         pack_size = 0
         self.ui_action.action(action="f5")
-        self.ui_action.sleep(0.5)
 
-        for _ in range(retry):
-            current_screen = self._on_which_screen()
-            if current_screen == "drug_profile":
+        current_screen = self._get_current_screen(looking_for=["drug_profile"])
+        if current_screen == "drug_profile":
 
-                search_for = ["pack size"]
-                search_result = self._find_words_positions(search_for, screen_section="quad_3", right_node=1)
+            search_for = ["pack size"]
+            search_result = self._find_words_positions(search_for, screen_section="quad_3", right_node=1)
 
-                for word in search_result:
-                    if word["word"] == "pack size" and len(word["positions"]):
-                        first_value = word["positions"][0]
-                        if "right_node" in first_value.keys():
-                            if len(first_value["right_node"]["position"]):
-                                pack_size_text = first_value["right_node"]["text"]
-                                match = re.search(r"[-+]?\d*\.?\d+", pack_size_text)
+            for word in search_result:
+                if word["word"] == "pack size" and len(word["positions"]):
+                    first_value = word["positions"][0]
+                    if "right_node" in first_value.keys():
+                        if len(first_value["right_node"]["position"]):
+                            pack_size_text = first_value["right_node"]["text"]
+                            match = re.search(r"[-+]?\d*\.?\d+", pack_size_text)
 
-                                if match:
-                                    pack_size = match.group()
-                                    break
+                            if match:
+                                pack_size = match.group()
+                                break
 
-                if pack_size:
-                    for _ in range(retry):
-                        self.ui_action.action("f11")
-                        current_screen = self._on_which_screen()
-                        if current_screen == "drop_off":
-                            step_status = True
-                            return step_status, "pack_size", pack_size
+            if pack_size:
+                self.ui_action.action("f11")
+                current_screen = self._get_current_screen(looking_for=["drop_off"])
+                if current_screen == "drop_off":
+                    step_status = True
+                    return step_status, "pack_size", pack_size
 
         return step_status, "not able to find pack size", pack_size
 
-    def _select_existed_rx(self, rx_data: dict, retry: int = 2) -> tuple[bool, str, bool]:
+    def _select_existed_rx(self, rx_data: dict) -> tuple[bool, str, bool]:
         step_status = False
         rx_existed = False
         self.ui_action.action("f3")
-        self.ui_action.sleep(0.5)
 
-        for _ in range(retry):
-            current_screen = self._on_which_screen()
-            if current_screen == "patient_profile":
-       
-                self._handle_pop_ups(search_for=["ok"], screen_section="center_50%")
+        current_screen = self._get_current_screen(looking_for=["patient_profile"])
+        if current_screen == "patient_profile":
 
-                self.ui_action.shift_hotkey("f3")
-                self.ui_action.alt_hotkey("o")
-                self.ui_action.action("f")
+            self._handle_pop_ups(search_for=["ok"], screen_section="center_50%")
 
-                rx_search = f"{rx_data["Name"]}"
-                self.ui_action.write_text(text=rx_search)
+            self.ui_action.shift_hotkey("f3")
+            self.ui_action.alt_hotkey("o")
+            self.ui_action.action("f")
 
-                self.ui_action.action("tab")
-                self.ui_action.action("tab")
-                self.ui_action.action("space")
+            rx_search = f"{rx_data["Name"]}"
+            self.ui_action.write_text(text=rx_search)
 
-                self.ui_action.action("y")
+            self.ui_action.action("tab")
+            self.ui_action.action("tab")
+            self.ui_action.action("space")
 
-                for _ in range(5):
-                    self.ui_action.action("c")
+            self.ui_action.action("y")
 
-                current_screen = self._on_which_screen()
+            for _ in range(5):
+                self.ui_action.action("c")
+
+            current_screen = self._get_current_screen(looking_for=["drop_off"], retry=1)
+            if current_screen == "drop_off":
+                rx_existed = True
+                step_status = True
+                return step_status, "", rx_existed
+            else:
+                self.ui_action.action("f11")
+                current_screen = self._get_current_screen(looking_for=["drop_off"])
                 if current_screen == "drop_off":
-                    rx_existed = True
                     step_status = True
                     return step_status, "", rx_existed
-                else:
-                    for _ in range(retry):
-                        self.ui_action.action("f11")
-                        current_screen = self._on_which_screen()
-                        if current_screen == "drop_off":
-                            step_status = True
-                            return step_status, "", rx_existed
 
         return step_status, "something went wrong, please contact support", rx_existed
 
@@ -746,7 +648,7 @@ class KrollUploadPrescription:
         for char in rx_status:
             self.ui_action.action(char)
 
-    def _upload_pres_file(self, retry: int = 2) -> tuple[bool, str]:
+    def _upload_pres_file(self) -> tuple[bool, str]:
         step_status = False
 
         search_for = ["scan script image", "import script image"]
@@ -771,21 +673,20 @@ class KrollUploadPrescription:
         self._handle_pop_ups(search_for=["cancel", "ok"], screen_section="lower_half", timeout=15, sleep=3)
         self._handle_pop_ups(search_for=["ok"], screen_section="right_half", timeout=15, sleep=1)
 
-        for _ in range(retry):
-            current_screen = self._on_which_screen()
-            if current_screen == "upload_prescription":
+        current_screen = self._get_current_screen(looking_for=["upload_prescription"])
+        if current_screen == "upload_prescription":
 
-                self.ui_action.ctrl_hotkey("l")
-                self.ui_action.action("o")
-                self.ui_action.sleep(0.5)
-                self.ui_action.write_text(
-                    text=self.prescription_path, action="enter"
-                )
-                self.ui_action.sleep(0.5)
-                self.ui_action.ctrl_hotkey("s")
+            self.ui_action.ctrl_hotkey("l")
+            self.ui_action.action("o")
+            self.ui_action.sleep(0.5)
+            self.ui_action.write_text(
+                text=self.prescription_path, action="enter"
+            )
+            self.ui_action.sleep(0.5)
+            self.ui_action.ctrl_hotkey("s")
 
-                step_status = True
-                return step_status, ""
+            step_status = True
+            return step_status, ""
             
         return step_status, "Not able to upload prescription file, please contact with support."
         
@@ -875,15 +776,48 @@ class KrollUploadPrescription:
         )
         res = ui_web_agent.record_from_table_data(col_checks, rc_keys, rt_params)
         record_data = res.get("record_data", False)
-        print(record_data)
-        record_pos = []
+
+        recs_x, recs_y = [], []
         if record_data:
             if record_data["row_index"]:
-                record_pos = record_data["row_data"][0]["position"]
+                for r_data in record_data["row_data"]:
+                    if len(r_data["position"]):
+                        rx, ry = r_data["position"]
+                        recs_x.append(rx)
+                        recs_y.append(ry)
+
+        self.logging.info(f"RecordX: {recs_x}")
+        self.logging.info(f"RecordY: {recs_y}")
+        record_pos = []
+        if len(recs_x) and len(recs_y):
+            record_pos = [np.mean(recs_x).astype(int), np.mean(recs_y).astype(int)]
 
         return record_pos
 
+    def _get_current_screen(
+            self, looking_for: list = None, retry: int = 0, action_cmd: str = "", repeat_action: bool = False
+    ):
+
+        if not retry:
+            retry = self.default_retry
+
+        if len(action_cmd):
+            self.ui_action.action(action_cmd)
+        current_screen = self._on_which_screen()
+
+        for _ in range(retry):
+            if current_screen in looking_for:
+                break
+
+            if repeat_action and len(action_cmd):
+                self.ui_action.action(action_cmd)
+
+            current_screen = self._on_which_screen()
+
+        return current_screen
+
     def _on_which_screen(self, screen_section: str = "full") -> bool:
+        self.ui_action.sleep(0.5)
         win_corr = [self.kr_x, self.kr_y]
         rt_params = {}
        
@@ -906,8 +840,10 @@ class KrollUploadPrescription:
         log_function(message)
         self._save_flow_to_config()
         self.logging.save_log()
-        
-        self.ui_action.alt_hotkey("tab")
+
+        manager = WinSoftwareManager(keyword=SCRIPT_TITLE, logger=self.logging)
+        manager.get_all_titles()
+        manager.open_software()
 
         error_details = {}
         if return_type == "error" and not isinstance(message, str):
@@ -954,9 +890,9 @@ class KrollUploadPrescription:
             return config
        
     def _save_flow_to_config(self) -> None:
-        (self.automation_flow["kroll_coordintes"]["x"],
-         self.automation_flow["kroll_coordintes"]["y"]) = self.kr_x, self.kr_y
-        self.automation_flow["kroll_coordintes"]["size"] = self.kr_size
+        (self.automation_flow["kroll_coordinates"]["x"],
+         self.automation_flow["kroll_coordinates"]["y"]) = self.kr_x, self.kr_y
+        self.automation_flow["kroll_coordinates"]["size"] = self.kr_size
         
         with open(self.flow_config_path, "w") as yml_file:
             yaml.dump(self.automation_flow, yml_file)
