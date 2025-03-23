@@ -11,8 +11,8 @@ import traceback
 
 import numpy as np
 
-from pathlib import Path
 from datetime import datetime
+from typing import Tuple, Union
 
 from .logger import Logger
 from .ui_actions import UIAction
@@ -48,8 +48,6 @@ class CollectInboundData:
             process_start_time = time.time()
             self.logging.info("***** Starting Automation *****")
             # open kroll software - should be accessible as alt+tab
-            self.ui_action.alt_hotkey("tab")
-            self.ui_action.sleep(0.5)
 
             # Step 1: Open Kroll software and collect window details
             self.logging.info("Step 1: Open Kroll software and collect window details.")
@@ -65,7 +63,10 @@ class CollectInboundData:
             if not step_status:
                 return self._return_response(step_message, return_type="error")
             self.logging.info(f"Step 2 Completed!")
-            self.ui_action.alt_hotkey("tab")
+
+            manager = WinSoftwareManager(keyword=SCRIPT_TITLE, logger=self.logging)
+            manager.get_all_titles()
+            manager.open_software(full_screen=True)
 
             # Step 3: Send documents to AWS and move correct documents into work folder
             self.logging.info("Step 3: Creating work item.")
@@ -201,7 +202,10 @@ class CollectInboundData:
                 self.logging.info(f"Last Document: {last_doc_path}")
                 self.logging.info(f"Current Document: {current_doc_path}")
 
-                content_match = self._compare_pdf_images(last_doc_path, current_doc_path)
+                sub_step_status, content_match = self._compare_pdf_images(last_doc_path, current_doc_path)
+                if not sub_step_status:
+                    return step_status, content_match, inbound_documents
+
                 self.logging.info(f"Content Result: {content_match}")
 
                 if content_match:
@@ -265,8 +269,8 @@ class CollectInboundData:
 
             if len(medicines):
                 document_full_name = os.path.split(document_path)[-1]
-                document_name = document_full_name.split(".")[0]
-                document_folder = os.path.join(work_id_path, document_name)
+                # document_name = document_full_name.split(".")[0]
+                document_folder = os.path.join(work_id_path, document_full_name)
                 os.makedirs(document_folder, exist_ok=True)
 
                 sample_path = os.path.join(document_folder, document_full_name)
@@ -384,7 +388,7 @@ class CollectInboundData:
         if alt_key:
             manager = WinSoftwareManager(keyword=SCRIPT_TITLE, logger=self.logging)
             manager.get_all_titles()
-            manager.open_software()
+            manager.open_software(full_screen=True)
 
         error_details = {}
         if return_type == "error" and not isinstance(message, str):
@@ -407,14 +411,13 @@ class CollectInboundData:
         return response
 
     def _delete_inbound_documents(self):
-        folder = Path(self.inbound_storage_folder)
         deleted_count = 0
-        for pdf_file in folder.glob("*.pdf"):
-            try:
-                pdf_file.unlink()
-                deleted_count += 1
-            except Exception as e:
-                self.logging.info(f"Error deleting {pdf_file}: {e}")
+        with os.scandir(self.inbound_storage_folder) as entries:
+            for entry in entries:
+                if entry.is_file() and entry.name.lower().endswith('.pdf'):
+                    os.remove(entry.path)
+                    deleted_count += 1
+
         self.logging.info(f"Total PDFs deleted: {deleted_count}")
 
     @staticmethod
@@ -425,7 +428,7 @@ class CollectInboundData:
         name += ''.join(random.choice(letters) for _ in range(length - 1))
         return name
 
-    def _compare_pdf_images(self, pdf_path1, pdf_path2, matrix=fitz.Matrix(1, 1)):
+    def _compare_pdf_images(self, pdf_path1, pdf_path2, matrix=fitz.Matrix(1, 1)) -> [bool, bool | str]:
         """
         Compare two PDF files visually by rendering their pages to images and comparing
         the resulting NumPy arrays. Includes debug print statements for detailed trace.
@@ -438,13 +441,23 @@ class CollectInboundData:
         Returns:
             bool: True if all pages are visually identical, False otherwise.
         """
-        doc1 = fitz.open(pdf_path1)
-        doc2 = fitz.open(pdf_path2)
+        step_status = False
+
+        status, doc1 = self._open_pdf(pdf_path1)
+        if not status:
+            return step_status, doc1
+
+        status, doc2 = self._open_pdf(pdf_path2)
+        if not status:
+            return step_status, doc2
+
+        step_status = True
+        docs_matched = False
 
         # Quick check: if page counts differ, PDFs are not identical.
         if len(doc1) != len(doc2):
             self.logging.info(f"Page count mismatch: PDF1 has {len(doc1)} pages, PDF2 has {len(doc2)} pages.")
-            return False
+            return step_status, docs_matched
 
         differences = []
         # Compare each page.
@@ -468,10 +481,26 @@ class CollectInboundData:
 
         if round(avg_diff) == 0:
             self.logging.info("The PDF files are visually identical.")
-            return True
+            docs_matched = True
         else:
             self.logging.info("The PDF files are different.")
-            return False
+
+        return step_status, docs_matched
+
+    def _open_pdf(self, pdf_path: str) -> [bool, fitz.Document | str]:
+        step_status = False
+        retry = self.default_retry
+
+        for ix in range(retry):
+            try:
+                doc = fitz.open(pdf_path)
+                step_status = True
+                return step_status, doc
+            except Exception:
+                self.logging.info(f"unable to load {pdf_path}, attempt - {ix+1}")
+                self.ui_action.sleep(1)
+
+        return step_status, f"unable to load pdf: {pdf_path}, please try again!"
 
     @staticmethod
     def _page_to_array(page, matrix=fitz.Matrix(1, 1)):

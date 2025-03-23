@@ -45,9 +45,12 @@ class WinSoftwareManager:
 
         return all_titles
 
-    def open_software(self):
+    def open_software(self, full_screen=False):
         """
         Finds and opens (brings to the foreground) the first window whose title contains the keyword.
+
+        Args:
+            full_screen (bool): If True, the window is resized to full screen.
 
         Returns:
             The handle (hwnd) of the opened window.
@@ -65,6 +68,10 @@ class WinSoftwareManager:
         # Restore the window if it is minimized and bring it to the foreground
         win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
         win32gui.SetForegroundWindow(hwnd)
+
+        if full_screen:
+            win32gui.ShowWindow(hwnd, win32con.SW_MAXIMIZE)
+            self.logger.info("[WinManager] Full screen mode enabled. Maximizing the window.")
 
         return hwnd
 

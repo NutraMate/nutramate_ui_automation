@@ -843,7 +843,7 @@ class KrollUploadPrescription:
 
         manager = WinSoftwareManager(keyword=SCRIPT_TITLE, logger=self.logging)
         manager.get_all_titles()
-        manager.open_software()
+        manager.open_software(full_screen=True)
 
         error_details = {}
         if return_type == "error" and not isinstance(message, str):
