@@ -9,8 +9,7 @@ SCREEN_ANALYSIS_URL = AWS_UI_ANALYSIS / "process_screenshot/"
 
 USE_GPT = True
 KROLL_TITLE = "1-"
-# SCRIPT_TITLE = "NutraMate AI"
-SCRIPT_TITLE = "run.py"
+SCRIPT_TITLE = "NutraMate AI"
 
 # Export the constant
 __all__ = [SCREEN_ANALYSIS_URL]
