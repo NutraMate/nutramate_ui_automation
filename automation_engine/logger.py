@@ -8,7 +8,7 @@ class Logger:
         self.log_entries = []
 
     def save_log(self):
-        with open(self.log_path, "w") as log_file:
+        with open(self.log_path, "w", encoding="utf-8") as log_file:
             for entry in self.log_entries:
                 log_file.write(entry + "\n")
         print(f"Logs saved to {self.log_path}")

@@ -12,7 +12,6 @@ import traceback
 import numpy as np
 
 from datetime import datetime
-from typing import Tuple, Union
 
 from .logger import Logger
 from .ui_actions import UIAction
@@ -41,7 +40,7 @@ class CollectInboundData:
 
         self.kr_x, self.kr_y = 0, 0
         self.kr_size = []
-        self.default_retry = 2
+        self.default_retry = 5
 
     def execute(self):
         try:
@@ -166,19 +165,22 @@ class CollectInboundData:
             for char in "micro":
                 self.ui_action.action(char)
 
+            print_to_pdf = False
             for _ in range(retry):
                 search_for = ["microsoft print to pdf"]
                 search_result = self._find_words_positions(search_for, screen_section="quad_1")
 
-                print_to_pdf = False
                 for word in search_result:
                     if word["word"] in search_for and len(word["positions"]):
                         print_to_pdf = True
                         break
 
-                if not print_to_pdf:
-                    return step_status, ("Unable to select `Microsoft Print to PDF`, "
-                                         "ensure required package ins installed."), inbound_documents
+                if print_to_pdf:
+                    break
+
+            if not print_to_pdf:
+                return step_status, ("Unable to select `Microsoft Print to PDF`, "
+                                     "ensure required package ins installed."), inbound_documents
 
             self.ui_action.action("enter")
             self.ui_action.sleep(1)
