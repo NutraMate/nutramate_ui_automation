@@ -150,9 +150,8 @@ class CollectInboundData:
         for char in "pending":
             self.ui_action.action(char)
         self.ui_action.action("enter")
-        self.ui_action.action("tab")
-        self.ui_action.action("tab")
-        self.ui_action.action("tab")
+        for _ in range(3):
+            self.ui_action.action("tab")
 
         number_of_docs = 0
         while True:

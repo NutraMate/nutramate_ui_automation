@@ -95,31 +95,48 @@ class KrollUploadPrescription:
                 step3_details["status"] = True
             self.logging.info(f"Step 3 Completed! {step3_details['message']}")
 
-            # Step 4: Iterate over drugs and update drug data
+            # Step 4: Upload prescription
+            rx_count = len(self.pr_data["Medicine-Details"])
+            upload_again = len(self.pr_data["Medicine-Details"]) != len(self.automation_flow["step_5"])
+
+            self.logging.info(f"Rx Count: {rx_count}")
+            self.logging.info(f"Upload Script Image Again: {upload_again}")
+
+            self.logging.info("Step 4: Upload prescription")
+            step4_details = self.automation_flow["step_4"]
+            if not step4_details["status"]:
+                method = getattr(self, step4_details["action"], None)
+                step_status, step_message = method(rx_count, upload_again)
+                if not step_status:
+                    return self._return_response(step_message, return_type="error")
+                step4_details["status"] = True
+            self.logging.info(f"Step 4 Completed! {step4_details['message']}")
+
+            # Step 5: Iterate over drugs and update drug data
             for drug_ix in range(0, len(self.pr_data["Medicine-Details"])):
                 drug_key = f"drug_{drug_ix + 1}"
-                if drug_key not in self.automation_flow["step_4"].keys():
-                    drug_flow_format = copy.deepcopy(self.automation_flow["step_4"]["drug_1"])
+                if drug_key not in self.automation_flow["step_5"].keys():
+                    drug_flow_format = copy.deepcopy(self.automation_flow["step_5"]["drug_1"])
                     drug_flow_format["index"] = drug_ix
                     drug_flow_format["status"] = False
-                    self.automation_flow["step_4"][drug_key] = drug_flow_format
+                    self.automation_flow["step_5"][drug_key] = drug_flow_format
                                     
-            for drug_key in self.automation_flow["step_4"]:
+            for drug_key in self.automation_flow["step_5"]:
 
-                step4_details = self.automation_flow["step_4"][drug_key]
-                drug_data = self.pr_data["Medicine-Details"][step4_details["index"]]
-                self.logging.info(f"Step 4: Selecting drug: {drug_data['Name']}")
+                step5_details = self.automation_flow["step_5"][drug_key]
+                drug_data = self.pr_data["Medicine-Details"][step5_details["index"]]
+                self.logging.info(f"Step 5: Selecting drug: {drug_data['Name']}")
                 
-                if not step4_details["status"]:
-                    method = getattr(self, step4_details["action"], None)
+                if not step5_details["status"]:
+                    method = getattr(self, step5_details["action"], None)
                     step_status, step_message = method(drug_data)
                     if not step_status:
                         return self._return_response(step_message, return_type="error")
-                    step4_details["status"] = True
-                self.logging.info(f"Step 4 Completed! {step4_details['message']}")
-                del step4_details
+                    step5_details["status"] = True
+                self.logging.info(f"Step 5 Completed! {step5_details['message']}")
+                del step5_details
 
-            # Step 5: Start Adjudication process
+            # Step 6: Start Adjudication process
             jd_call = self.pr_data["Adjudication-Decision"].lower()
             if jd_call != "ignore":
                 self.ui_action.sleep(1)
@@ -316,7 +333,66 @@ class KrollUploadPrescription:
 
         return step_status, "No doctor available with given details, please update right record in form."
 
-    def _step4__select_rx(self, rx_data: dict) -> tuple[bool, str]:
+    def _step4__upload_prescription(self, rx_count: int = 0, upload_again: bool = False) -> tuple[bool, str]:
+        step_status = False
+
+        search_for = ["scan script image", "import script image"]
+        search_result = self._find_words_positions(search_for, screen_section="left_half")
+
+        upload_button = []
+        for word in search_result:
+            if word["word"] in search_for and len(word["positions"]):
+                upload_button = word["positions"][0]["pos_details"]["position"]
+                break
+
+        if upload_again:
+            search_for = ["scan a new image"]
+            search_result = self._find_words_positions(search_for, screen_section="left_half")
+
+            for word in search_result:
+                if word["word"] in search_for and len(word["positions"]):
+                    upload_button = word["positions"][0]["pos_details"]["position"]
+                    break
+
+        if not len(upload_button):
+            return step_status, "Unable to find upload script button."
+
+        self.logging.info(f"Found upload script button @ {upload_button}")
+
+        script_x, script_y = upload_button
+        self.ui_action.click_at(script_x, script_y)
+        self.ui_action.sleep(1)
+
+        self._handle_pop_ups(search_for=["cancel", "ok"], screen_section="lower_half", timeout=15, sleep=3)
+        self._handle_pop_ups(search_for=["ok"], screen_section="right_half", timeout=15, sleep=1)
+
+        current_screen = self._get_current_screen(looking_for=["upload_prescription"])
+        if current_screen == "upload_prescription":
+            self.ui_action.ctrl_hotkey("l")
+            self.ui_action.action("o")
+            self.ui_action.sleep(0.5)
+            self.ui_action.write_text(
+                text=self.prescription_path, action="enter"
+            )
+            self.ui_action.sleep(0.5)
+            current_screen = self._get_current_screen(looking_for=["upload_prescription"], retry=10)
+            if current_screen == "upload_prescription":
+
+                for _ in range(4):
+                    self.ui_action.action("tab")
+                self.ui_action.ctrl_hotkey("a")
+                self.ui_action.action("backspace")
+                self.ui_action.write_text(text=f"{rx_count}")
+
+                self.ui_action.sleep(0.5)
+                self.ui_action.ctrl_hotkey("s")
+
+            step_status = True
+            return step_status, ""
+
+        return step_status, "Not able to upload prescription file, please contact with support."
+
+    def _step5__select_rx(self, rx_data: dict) -> tuple[bool, str]:
         step_status = False
 
         current_screen = self._get_current_screen(
@@ -367,24 +443,14 @@ class KrollUploadPrescription:
                 
         # update rx usage
         self._rx_usage_update(rx_data, pack_size)
-                        
-        # upload prescription file
-        sub_step_status, sub_step_message = self._upload_pres_file()
-        if not sub_step_status:
-            return sub_step_status, sub_step_message
 
-        # save prescription
-        self.ui_action.sleep(2)
-        current_screen = self._get_current_screen(looking_for=["drop_off"])
-        if current_screen == "drop_off":
-            self.ui_action.ctrl_hotkey("d")
-            self.ui_action.ctrl_hotkey("s")
-            self.ui_action.sleep(0.5)
+        # save rx
+        self.ui_action.ctrl_hotkey("d")
+        self.ui_action.ctrl_hotkey("s")
+        self.ui_action.sleep(0.5)
 
-            step_status = True
-            return step_status, ""
-                
-        return step_status, "unable to upload prescription and save it, please contact support"
+        step_status = True
+        return step_status, ""
 
     def _select_rx(self, rx_data: dict) -> tuple[bool, str]:
         step_status = False
@@ -649,48 +715,6 @@ class KrollUploadPrescription:
         for char in rx_status:
             self.ui_action.action(char)
 
-    def _upload_pres_file(self) -> tuple[bool, str]:
-        step_status = False
-
-        search_for = ["scan script image", "import script image"]
-        search_result = self._find_words_positions(search_for, screen_section="left_half")
-
-        upload_button = []
-        for word in search_result:
-            if word["word"] in search_for and len(word["positions"]):
-                upload_button = word["positions"][0]["pos_details"]["position"]
-
-        if not len(upload_button):
-            return step_status, "Unable to find upload script button."
-
-        self.logging.info(f"Found upload script button @ {upload_button}")
-                
-        script_x, script_y = upload_button
-        self.ui_action.click_at(script_x, script_y)
-        self.ui_action.sleep(1)
-        # self.ui_action.sleep(60)
-
-        # "no",
-        self._handle_pop_ups(search_for=["cancel", "ok"], screen_section="lower_half", timeout=15, sleep=3)
-        self._handle_pop_ups(search_for=["ok"], screen_section="right_half", timeout=15, sleep=1)
-
-        current_screen = self._get_current_screen(looking_for=["upload_prescription"])
-        if current_screen == "upload_prescription":
-
-            self.ui_action.ctrl_hotkey("l")
-            self.ui_action.action("o")
-            self.ui_action.sleep(0.5)
-            self.ui_action.write_text(
-                text=self.prescription_path, action="enter"
-            )
-            self.ui_action.sleep(0.5)
-            self.ui_action.ctrl_hotkey("s")
-
-            step_status = True
-            return step_status, ""
-            
-        return step_status, "Not able to upload prescription file, please contact with support."
-        
     def _handle_pop_ups(self, search_for: list, screen_section: str, timeout: float = 10, sleep: float = 0.5) -> None:
         
         start_time = time.time()
@@ -844,7 +868,8 @@ class KrollUploadPrescription:
 
         manager = WinSoftwareManager(keyword=SCRIPT_TITLE, logger=self.logging)
         manager.get_all_titles()
-        manager.open_software(full_screen=True)
+        full_screen = SCRIPT_TITLE == "NutraMate AI"
+        manager.open_software(full_screen=full_screen)
 
         error_details = {}
         if return_type == "error" and not isinstance(message, str):
