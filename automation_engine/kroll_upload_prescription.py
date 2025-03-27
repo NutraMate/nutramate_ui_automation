@@ -398,6 +398,7 @@ class KrollUploadPrescription:
         self.ui_action.action("backspace")
 
         self.ui_action.write_text(text=rx_search, action="enter")
+        self.ui_action.sleep(1)
 
         current_screen = self._get_current_screen(looking_for=["drop_off", "drug_search_list"])
 
