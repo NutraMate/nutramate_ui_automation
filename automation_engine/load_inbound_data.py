@@ -18,7 +18,7 @@ from .ui_actions import UIAction
 from .ui_analysis import UIAnalysis
 from .win_software_controller import WinSoftwareManager
 
-from . import RXS_EXTRACTOR_URL, USE_GPT, KROLL_TITLE, SCRIPT_TITLE
+from . import RXS_EXTRACTOR_URL, USE_LLM, KROLL_TITLE, SCRIPT_TITLE
 
 
 class CollectInboundData:
@@ -536,7 +536,7 @@ class CollectInboundData:
         with open(file_path, 'rb') as file:
             response = requests.post(
                 RXS_EXTRACTOR_URL,
-                data={"use_gpt": USE_GPT},
+                data={"use_llm": USE_LLM},
                 files={"prescription_file": file}
             )
 

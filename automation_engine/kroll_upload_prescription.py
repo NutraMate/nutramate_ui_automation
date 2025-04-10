@@ -406,6 +406,24 @@ class KrollUploadPrescription:
                         current_screen = self._get_current_screen(looking_for=["upload_prescription"], retry=10)
                         if current_screen == "upload_prescription":
 
+                            barcode_status = True
+                            for _ in range(10):
+                                if not barcode_status:
+                                    break
+
+                                search_for = ["decoding barcode(s) on page 1"]
+                                search_result = self._find_words_positions(search_for, screen_section="center_50")
+
+                                for word in search_result:
+                                    if word["word"] in search_for and len(word["positions"]):
+                                        continue
+                                    else:
+                                        barcode_status = False
+                                        break
+
+                            if barcode_status:
+                                self.ui_action.sleep(2)
+
                             for _ in range(4):
                                 self.ui_action.action("tab")
                             self.ui_action.ctrl_hotkey("a")
@@ -567,12 +585,13 @@ class KrollUploadPrescription:
             col_checks = ["din", "drug", "manufacturer", "unit cost", "on hand", "extra info"]
             table_data = self._extract_table_data(col_checks, screen_section=crop_type)
 
+            self.logging.info(f"Number of Records: {table_data["num_of_rows"]}")
             if not table_data["num_of_rows"]:
                 return step_status, "not able to find any alternative drug"
 
             row_text = {}
             for col_info in table_data["table_data"]:
-                if col_info["word"] in ["Unit Cost", "On Hand", "Extra Info"]:
+                if col_info["word"] in ["unit cost", "on hand", "extra info"]:
                     for row_key in col_info["rows"]:
                         if row_key not in row_text:
                             row_text[row_key] = [col_info["rows"][row_key]["text"]]
@@ -582,6 +601,7 @@ class KrollUploadPrescription:
             for row_key in row_text:
                 row_text[row_key] = " ".join(row_text[row_key])
 
+            self.logging.info(f"Rows Data: {row_text}")
             on_hand_data = {
                 key: int(float(re.findall(r"\d+(?:\.\d+)?", text)[-1]))
                 if re.findall(r"\d+(?:\.\d+)?", text)
@@ -591,6 +611,8 @@ class KrollUploadPrescription:
 
             values = np.array(list(on_hand_data.values()))
             keys = np.array(list(on_hand_data.keys()))
+            print(f"Keys: {keys}")
+            print(f"Values: {values}")
             if len(values):
                 max_value = np.max(values)
 
@@ -665,7 +687,6 @@ class KrollUploadPrescription:
             self.ui_action.write_text(text=rx_search)
 
             for _ in range(2):
-                self.ui_action.action("tab")
                 self.ui_action.action("tab")
             self.ui_action.action("space")
 
