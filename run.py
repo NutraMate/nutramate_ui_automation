@@ -21,19 +21,24 @@ def main(execute_action="upload_prescription"):
         # prescription_folder = r"I:\NutraMateAI\UIAgent\storage\1"
         # pres_folder = r"C:\Users\Rx\AppData\Roaming\NedAI\NutramateUIAgent\storage\13Mar2025\sample1.pdf"
         # pres_folder = r"C:\Users\kroll.KFP\AppData\Roaming\NedAI\NutramateUIAgent\storage\Test 2\sample5.pdf"
-        samples_folder = r"C:\Users\kroll.KFP\AppData\Roaming\NedAI\NutramateUIAgent\storage\Test 2"
+        pres_folder = r"C:\Users\kroll.KFP\AppData\Roaming\NedAI\NutramateUIAgent\storage\WorkItem_03_Mar\page_8.png"
 
-        ix = 0
-        for pres in os.listdir(samples_folder):
-            pres_folder = os.path.join(samples_folder, pres)
-            if os.path.exists(os.path.join(pres_folder, "sample.pdf")):
-                kroll = KrollUploadPrescription(pres_folder, start_over=True)
-                response = kroll.execute()
-                print(response)
+        if os.path.exists(os.path.join(pres_folder, "sample.pdf")):
+            kroll = KrollUploadPrescription(pres_folder, start_over=True)
+            response = kroll.execute()
+            print(response)
 
-                ix += 1
-                # if ix == 2:
-                #     break
+        # ix = 0
+        # for pres in os.listdir(samples_folder):
+        #     pres_folder = os.path.join(samples_folder, pres)
+        #     if os.path.exists(os.path.join(pres_folder, "sample.pdf")):
+        #         kroll = KrollUploadPrescription(pres_folder, start_over=True)
+        #         response = kroll.execute()
+        #         print(response)
+        #
+        #         ix += 1
+        #         # if ix == 2:
+        #         #     break
     else:
 
         base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
