@@ -496,7 +496,13 @@ class KrollUploadPrescription:
 
         rx_name = rx_data["Name"]
         rx_strength_org = rx_data["Strength"]
-        rx_strength = rx_strength_org.split("/")[0]
+        if "/" in rx_strength_org:
+            rx_strength = rx_strength_org.split("/")[0]
+        elif "-" in rx_strength_org:
+            rx_strength = rx_strength_org.split("-")[0]
+        else:
+            rx_strength = rx_strength_org
+
         rx_strength = re.sub(r"[^\d.]", "", rx_strength)
         rx_search = f"{rx_name},{rx_strength}"
 
@@ -920,10 +926,10 @@ class KrollUploadPrescription:
             return config
        
     def _save_flow_to_config(self) -> None:
-        self.automation_flow["kroll_coordinates"]["x"] = self.kr_x,
+        self.automation_flow["kroll_coordinates"]["x"] = self.kr_x
         self.automation_flow["kroll_coordinates"]["y"] = self.kr_y
         self.automation_flow["kroll_coordinates"]["size"] = [self.kr_w, self.kr_h]
-        
+
         with open(self.flow_config_path, "w") as yml_file:
             yaml.dump(self.automation_flow, yml_file)
             self.logging.info(f"Configuration updated and saved @ {self.flow_config_path}")
