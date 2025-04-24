@@ -19,9 +19,9 @@ def upload(prescription_folder, start_over=True):
 def main(execute_action="upload_prescription"):
     if execute_action:
         # prescription_folder = r"I:\NutraMateAI\UIAgent\storage\1"
-        # pres_folder = r"C:\Users\Rx\AppData\Roaming\NedAI\NutramateUIAgent\storage\13Mar2025\sample1.pdf"
+        # pres_folder = r"C:\Users\Rx\AppData\Roaming\NedAI\NutramateUIAgent\storage\13Mar2025\sample2.pdf"
         # pres_folder = r"C:\Users\kroll.KFP\AppData\Roaming\NedAI\NutramateUIAgent\storage\Test 2\sample5.pdf"
-        pres_folder = r"C:\Users\kroll.KFP\AppData\Roaming\NedAI\NutramateUIAgent\storage\WorkItem_03_Mar\page_8.png"
+        pres_folder = r"C:\Users\kroll.KFP\AppData\Roaming\NedAI\NutramateUIAgent\storage\Test 1\sample 1_2.pdf"
 
         if os.path.exists(os.path.join(pres_folder, "sample.pdf")):
             kroll = KrollUploadPrescription(pres_folder, start_over=True)
