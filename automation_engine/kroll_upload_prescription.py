@@ -96,6 +96,7 @@ class KrollUploadPrescription:
             rx_count = len(self.pr_data["Medicine-Details"])
             upload_again = len(self.pr_data["Medicine-Details"]) != len(self.automation_flow["step_5"])
 
+            rx_count = str(rx_count)
             self.logging.info(f"Rx Count: {rx_count}")
             self.logging.info(f"Upload Script Image Again: {upload_again}")
 
@@ -338,7 +339,7 @@ class KrollUploadPrescription:
 
         return step_status, step_message
 
-    def _step4__upload_prescription(self, rx_count: int = 0, upload_again: bool = False) -> tuple[bool, str]:
+    def _step4__upload_prescription(self, rx_count: str = "0", upload_again: bool = False) -> tuple[bool, str]:
         step_status = False
 
         search_for = ["scan script image", "import script image"]
@@ -414,16 +415,43 @@ class KrollUploadPrescription:
                         current_screen = self._get_current_screen(looking_for=["upload_prescription"], retry=10)
                         if current_screen == "upload_prescription":
 
-                            for _ in range(4):
-                                self.ui_action.action("tab")
-                            self.ui_action.ctrl_hotkey("a")
-                            self.ui_action.action("backspace")
-                            self.ui_action.write_text(text=f"{rx_count}")
+                            rx_count_flag = False
+                            for _ in range(self.default_retry):
+                                if rx_count_flag:
+                                    break
 
-                            self.ui_action.sleep(0.5)
+                                search_for = ["# of rxs on page"]
+                                search_result = self._find_words_positions(search_for, right_node=1)
+
+                                for word in search_result:
+                                    if word["word"] in search_for and len(word["positions"]):
+
+                                        first_value = word["positions"][0]["pos_details"]
+                                        value_text = first_value["text"]
+
+                                        if "right_node" in first_value.keys():
+                                            if len(first_value["right_node"]["position"]):
+                                                value_text += f" {first_value["right_node"]["text"]}"
+
+                                        print(f"{value_text} --- {rx_count}")
+                                        if rx_count not in value_text:
+
+                                            px, py = word["positions"][0]["pos_details"]["position"]
+                                            px += self.kr_x + 50
+                                            py += self.kr_y
+
+                                            self.ui_action.click_at(px, py)
+                                            self.ui_action.ctrl_hotkey("a")
+                                            self.ui_action.write_text(text=f"{rx_count}")
+                                        else:
+                                            rx_count_flag = True
+
+                            if not rx_count_flag:
+                                return step_status, "Unable to update rx count on page, please contact with support."
+
                             self.ui_action.ctrl_hotkey("s")
-
                             step_status = True
+
                             return step_status, ""
 
         return step_status, "Not able to upload prescription file, please contact with support."
@@ -610,7 +638,7 @@ class KrollUploadPrescription:
         if current_screen == "drug_profile":
 
             search_for = ["pack size"]
-            search_result = self._find_words_positions(search_for, screen_section="quad_3", right_node=1)
+            search_result = self._find_words_positions(search_for, screen_section="lower_half", right_node=1)
 
             for word in search_result:
                 if word["word"] == "pack size" and len(word["positions"]):
