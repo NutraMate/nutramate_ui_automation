@@ -1,12 +1,8 @@
 doc_status: false
-kroll_coordinates:
-  x: 0
-  y: 0
-  size: []
+process_last_step: ""
 step_1:
   action: "_step1__open_kroll_window"
   required: true
-  status: false
   message: "Opened kroll window, and initated start"
   description: "Check if Kroll window has opened"
 step_2:

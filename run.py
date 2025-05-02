@@ -24,7 +24,7 @@ def main(execute_action="upload_prescription"):
         # pres_folder = r"C:\Users\kroll.KFP\AppData\Roaming\NedAI\NutramateUIAgent\storage\10 Apr\page3.pdf"
 
         if os.path.exists(os.path.join(pres_folder, "sample.pdf")):
-            kroll = KrollUploadPrescription(pres_folder, start_over=True)
+            kroll = KrollUploadPrescription(pres_folder, start_over=False)
             response = kroll.execute()
             print(response)
 
