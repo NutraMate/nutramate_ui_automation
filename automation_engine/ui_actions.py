@@ -29,26 +29,11 @@ class UIAction:
 
         return screenshot
 
-    def write_text(self, x=None, y=None, text="", action=None) -> None:
-        if x and y:
-            x, y = int(x), int(y)
-            self.double_click_at(x, y)
-            coors = (x, y)
-            self.logger.info(f"Writing Text: {text} @ {coors}")
-            pyautogui.press("backspace")
-        else:
-            self.logger.info(f"Writing Text: {text}")
-
+    def write_text(self, text="", action=None) -> None:
+        self.logger.info(f"Writing Text: {text}")
         pyautogui.write(text)
         if action:
             pyautogui.press(action)
-
-    def double_click_at(self, x, y) -> None:
-        x, y = int(x), int(y)
-        coors = (x, y)
-        self.logger.info(f"Double click @ {coors}")
-
-        pyautogui.doubleClick(x, y)
 
     def move_cursor_at(self, x, y):
         x, y = int(x), int(y)
@@ -62,7 +47,16 @@ class UIAction:
         coors = (x, y)
         self.logger.info(f"Single click @ {coors}")
 
+        self.move_cursor_at(x, y)
         pyautogui.click(x, y)
+
+    def double_click_at(self, x, y) -> None:
+        x, y = int(x), int(y)
+        coors = (x, y)
+        self.logger.info(f"Double click @ {coors}")
+
+        self.move_cursor_at(x, y)
+        pyautogui.doubleClick(x, y)
 
     def action(self, action=None) -> None:
         self.logger.info(f"Pressing button @ {action}")

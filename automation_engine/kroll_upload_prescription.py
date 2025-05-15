@@ -109,7 +109,6 @@ class KrollUploadPrescription:
             self.automation_flow["process_last_step"] = "uploaded-script-file"
 
             # Step 5: Iterate over drugs and update drug data
-
             def get_current_rx():
                 result = self._find_words_positions(["rx is #"], right_node=1)
 
@@ -231,17 +230,10 @@ class KrollUploadPrescription:
                 return step_status, ""
 
         elif last_step == "selected-patient":
-            current_screen = self._get_current_screen(looking_for=["patient_profile", "patient_search_list"])
-            if current_screen == "patient_profile":
+            current_screen = self._get_current_screen(looking_for=["drop_off"], action_cmd="f11")
+            if current_screen == "drop_off":
                 step_status = True
                 return step_status, ""
-
-            elif current_screen == "patient_search_list":
-                self.ui_action.action("enter")
-                current_screen = self._get_current_screen(looking_for=["patient_profile", "patient_search_list"])
-                if current_screen == "patient_profile":
-                    step_status = True
-                    return step_status, ""
 
         elif last_step in ["selected-doctor", "uploaded-script-file", "selected-drugs"]:
             current_screen = self._get_current_screen(looking_for=["drop_off", "upload_prescription"])
@@ -290,7 +282,7 @@ class KrollUploadPrescription:
             if current_screen == "patient_profile":
                 self.logging.info("Found patient using PHN.")
 
-                self._handle_pop_ups(search_for=["ok"], screen_section="center_50%")
+                self._handle_pop_ups(search_for=["ok"], screen_section="lower_half")
                 step_status = True
                 return step_status, ""
 
@@ -310,7 +302,7 @@ class KrollUploadPrescription:
         if current_screen == "patient_profile":
             self.logging.info("Found patient directly using patient name and dob")
 
-            self._handle_pop_ups(search_for=["ok"], screen_section="center_50%")
+            self._handle_pop_ups(search_for=["ok"], screen_section="lower_half")
             step_status = True
             return step_status, ""
 
@@ -335,7 +327,7 @@ class KrollUploadPrescription:
                 if current_screen == "patient_profile":
                     self.logging.info("Found patient using patient details from search list.")
 
-                    self._handle_pop_ups(search_for=["ok"], screen_section="center_50%")
+                    self._handle_pop_ups(search_for=["ok"], screen_section="lower_half")
                     step_status = True
                     return step_status, ""
 
@@ -379,6 +371,8 @@ class KrollUploadPrescription:
         doctor_name = f"{last_part},{first_part}"
 
         self.ui_action.ctrl_hotkey("o")
+        self.ui_action.ctrl_hotkey("a")
+        self.ui_action.action("backspace")
         self.ui_action.write_text(text=doctor_name, action="enter")
 
         current_screen = self._get_current_screen(looking_for=["drop_off", "doctor_search_list"])
@@ -587,6 +581,7 @@ class KrollUploadPrescription:
 
         # update rx usage
         self._rx_usage_update(rx_data, pack_size)
+        self.ui_action.sleep(1)
 
         # save rx
         self.ui_action.ctrl_hotkey("d")
@@ -652,7 +647,7 @@ class KrollUploadPrescription:
                     self.ui_action.action("f11")
                     current_screen = self._get_current_screen(looking_for=["drop_off", "drug_profile"])
                     if current_screen == "drug_profile":
-                        self._handle_pop_ups(search_for=["ok"], screen_section="center_50%")
+                        self._handle_pop_ups(search_for=["ok"], screen_section="lower_half")
                         self.ui_action.action("f11")
                     elif current_screen == "drop_off":
                         self.logging.info(f"Found RX using RX details from search list.")
@@ -667,7 +662,7 @@ class KrollUploadPrescription:
                         self.ui_action.action("f11")
                         current_screen = self._get_current_screen(looking_for=["drop_off", "drug_profile"])
                         if current_screen == "drug_profile":
-                            self._handle_pop_ups(search_for=["ok"], screen_section="center_50%")
+                            self._handle_pop_ups(search_for=["ok"], screen_section="lower_half")
                             self.ui_action.action("f11")
                         elif current_screen == "drop_off":
                             self.logging.info(f"Found alternative drug")
@@ -750,7 +745,7 @@ class KrollUploadPrescription:
         current_screen = self._get_current_screen(looking_for=["patient_profile"])
         if current_screen == "patient_profile":
 
-            self._handle_pop_ups(search_for=["ok"], screen_section="center_50%")
+            self._handle_pop_ups(search_for=["ok"], screen_section="lower_half")
 
             self.ui_action.shift_hotkey("f3")
             self.ui_action.alt_hotkey("o")
@@ -804,6 +799,7 @@ class KrollUploadPrescription:
         self.ui_action.ctrl_hotkey("d")
         self.ui_action.action("tab")
         self.ui_action.ctrl_hotkey("a")
+        self.ui_action.action("backspace")
         self.ui_action.write_text(text=sig)
 
         if self.patient_nursing:
@@ -825,36 +821,41 @@ class KrollUploadPrescription:
         self.logging.info(f"AUTH QTY: {auth_qty}")
 
         refill_pos = []
-        search_for = ["refills"]
-        search_result = self._find_words_positions(search_for, screen_section="quad_4", right_node=1)
-
-        for word in search_result:
-            if word["word"] in search_for and len(word["positions"]):
-                if len(word["positions"]):
-                    px, py = word["positions"][0]["pos_details"]["position"]
-                    px += self.kr_x
-                    py += self.kr_y
-
-                    refill_pos = [px, py]
+        # search_for = ["refills"]
+        # search_result = self._find_words_positions(search_for, screen_section="quad_4", right_node=1)
+        #
+        # for word in search_result:
+        #     if word["word"] in search_for and len(word["positions"]):
+        #         if len(word["positions"]):
+        #             px, py = word["positions"][0]["pos_details"]["position"]
+        #             px += self.kr_x
+        #             py += self.kr_y
+        #
+        #             refill_pos = [px, py]
 
         self.logging.info(f"Refill Position: {refill_pos}")
 
         if len(refill_pos):
             px, py = refill_pos
-            px -= 50
+            px -= 60
+            self.logging.info(f"Qty Position: {(px, py)}")
             self.ui_action.click_at(px, py)
+
         else:
             self.ui_action.action("tab")
 
         self.ui_action.ctrl_hotkey("a")
+        self.ui_action.action("backspace")
         self.ui_action.write_text(text=qty)
 
         self.ui_action.action("tab")
         self.ui_action.ctrl_hotkey("a")
+        self.ui_action.action("backspace")
         self.ui_action.write_text(text=refills)
 
         self.ui_action.action("tab")
         self.ui_action.ctrl_hotkey("a")
+        self.ui_action.action("backspace")
         self.ui_action.write_text(text=days)
 
         self.ui_action.action("tab")
@@ -883,9 +884,6 @@ class KrollUploadPrescription:
                         px += self.kr_x
                         py += self.kr_y
 
-                        self.ui_action.move_cursor_at(px, py)
-                        self.ui_action.action("right")
-                        self.ui_action.action("enter")
                         self.ui_action.click_at(px, py)
 
             if no_pop_up:
