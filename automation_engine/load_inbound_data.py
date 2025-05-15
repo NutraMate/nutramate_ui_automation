@@ -39,7 +39,8 @@ class CollectInboundData:
         self.ui_action = UIAction(self.logging)
 
         self.kr_x, self.kr_y = 0, 0
-        self.kr_size = []
+        self.kr_w, self.kr_h = self.ui_action.screen_size
+
         self.default_retry = 5
 
     def execute(self):
@@ -93,15 +94,11 @@ class CollectInboundData:
             manager.center_window(hwnd)
             (starting_coors, win_width, win_height) = manager.get_window_geometry(hwnd)
 
-            kr_x, kr_y = starting_coors
-            self.kr_size = [win_width, win_height]
+            self.kr_x, self.kr_y = starting_coors
+            self.kr_w, self.kr_h = [win_width, win_height]
 
-            self.ui_action.kr_w = win_width
-            self.ui_action.kr_h = win_height
-
-            self.kr_x, self.kr_y = self.ui_action.kr_x, self.ui_action.kr_y = kr_x, kr_y
-
-            self.logging.info(f"Kroll window coordinates: {((self.kr_x, self.kr_y), self.kr_size)}")
+            self.ui_action.update_coors([self.kr_x, self.kr_y, self.kr_w, self.kr_h])
+            self.logging.info(f"Kroll window coordinates: {((self.kr_x, self.kr_y), (self.kr_w, self.kr_h))}")
         except Exception:
             return step_status, "kroll window is not opened, kindly open and login into kroll"
 
@@ -137,9 +134,12 @@ class CollectInboundData:
         if not len(inbound_pos):
             return step_status, "Unable to find upload inbound documents button.", inbound_documents
 
-        self.logging.info(f"Found upload script button @ {inbound_pos}")
+        self.logging.info(f"Found inbound documents button @ {inbound_pos}")
 
         pos_x, pos_y = inbound_pos
+        pos_x += self.kr_x
+        pos_y += self.kr_y
+
         self.ui_action.click_at(pos_x, pos_y)
         self.ui_action.sleep(1)
 
@@ -319,14 +319,11 @@ class CollectInboundData:
     def _find_words_positions(
             self, search_for: list, screen_section: str = "full", screen_data=0, right_node=0
     ) -> list:
-        win_corr = [self.kr_x, self.kr_y]
         rt_params = {"screen_data": screen_data, "right_node": right_node}
 
-        screenshot = self.ui_action.full_screenshot()
+        screenshot = self.ui_action.screenshot()
         ui_web_agent = UIAnalysis(
             screenshot,
-            win_corr=win_corr,
-            win_size=self.kr_size,
             screen_section=screen_section,
             logger=self.logging,
         )
@@ -364,14 +361,11 @@ class CollectInboundData:
 
     def _on_which_screen(self, screen_section: str = "full") -> bool:
         self.ui_action.sleep(0.5)
-        win_corr = [self.kr_x, self.kr_y]
         rt_params = {}
 
-        screenshot = self.ui_action.full_screenshot()
+        screenshot = self.ui_action.screenshot()
         ui_web_agent = UIAnalysis(
             screenshot,
-            win_corr=win_corr,
-            win_size=self.kr_size,
             screen_section=screen_section,
             logger=self.logging,
         )
