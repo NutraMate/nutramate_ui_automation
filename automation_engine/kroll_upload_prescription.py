@@ -485,7 +485,7 @@ class KrollUploadPrescription:
                         current_screen = self._get_current_screen(looking_for=["upload_prescription"], retry=10)
                         if current_screen == "upload_prescription":
                             self.ui_action.sleep(2)
-                            
+
                             rx_count_flag = False
                             for _ in range(self.default_retry):
                                 if rx_count_flag:
