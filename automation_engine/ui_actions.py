@@ -47,7 +47,6 @@ class UIAction:
         coors = (x, y)
         self.logger.info(f"Single click @ {coors}")
 
-        self.move_cursor_at(x, y)
         pyautogui.click(x, y)
 
     def double_click_at(self, x, y) -> None:
@@ -55,7 +54,6 @@ class UIAction:
         coors = (x, y)
         self.logger.info(f"Double click @ {coors}")
 
-        self.move_cursor_at(x, y)
         pyautogui.doubleClick(x, y)
 
     def action(self, action=None) -> None:

@@ -27,7 +27,7 @@ def call_ui_analysis(screenshot, details: dict[str, Any]) -> dict[str, Any]:
         # Use context manager for automatic cleanup
         screenshot = screenshot.convert("L")
         with io.BytesIO() as image_io:
-            screenshot.save(image_io, format="JPEG", optimize=True)
+            screenshot.save(image_io, format="JPEG")
             # screenshot.save("screenshot.jpg")
             image_io.seek(0)
             
@@ -47,14 +47,12 @@ def call_ui_analysis(screenshot, details: dict[str, Any]) -> dict[str, Any]:
 
 class UIAnalysis:
     @override
-    def __init__(self, image, screen_section="full", logger=None) -> None:
+    def __init__(self, image, logger=None) -> None:
         self.image = image
-        self.screen_section = screen_section
-
         self.logging = logger
 
+    @staticmethod
     def request_format(
-        self,
         operation=None,
         search_words=None,
         table_of=None,
@@ -62,7 +60,6 @@ class UIAnalysis:
         return_params=None,
     ) -> dict[str, Any]:
         return {
-            "screen_section": self.screen_section,
             "operation": operation if operation is not None else "",
             "search_words": search_words if search_words is not None else [],
             "table_of": table_of if table_of is not None else "",
