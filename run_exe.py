@@ -8,10 +8,13 @@ Adjust the three VARIABLES in the __main__ section as needed:
     FOLDER_PATH  – folder/file argument you want to upload
     WORKING_DIR  – where the child process should be started (optional)
 """
-
+import os
 import subprocess
 from pathlib import Path
 from typing import List, Tuple
+
+# Set environment variable for local run
+os.environ["LOCAL_RUN"] = "1"
 
 
 def run_uploader(exe_path: str | Path,
@@ -76,6 +79,6 @@ if __name__ == "__main__":
 
     exit_code, log_lines = run_uploader(EXE_PATH, FOLDER_PATH, WORKING_DIR)
     print(f"\n▶ Process finished with exit code {exit_code}")
-    print(log_lines)
+    print("Last Log Line:", log_lines[-1])
     # You now have every line in `log_lines` if you want to parse or save it:
     # Path("uploader.log").write_text("\n".join(log_lines), encoding="utf-8")
