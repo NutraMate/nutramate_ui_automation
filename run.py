@@ -73,7 +73,7 @@ if __name__ == "__main__":
     # ──── USER-SUPPLIED SETTINGS ───────────────────────────────────────────
     EXE_PATH = r"local_run.py"
 
-    FOLDER_PATH = (r"C:\Users\kroll.KFP\AppData\Roaming\NedAI\NutramateUIAgent\storage\Scanned_20250515170053"
+    FOLDER_PATH = (r"C:\Users\kroll.KFP\AppData\Roaming\NedAI\NutramateUIAgent\storage_old\Scanned_20250515170053"
                   r"\scanned_d4f49.jpg")
     # FOLDER_PATH = r"C:\Users\kroll.KFP\AppData\Roaming\NedAI\NutramateUIAgent\storage\WorkItem_15_May\page_2.png"
     WORKING_DIR = None  # e.g. r"C:\Program Files\NedAI" or leave as None

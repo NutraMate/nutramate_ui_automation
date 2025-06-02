@@ -1,5 +1,6 @@
 import os
 import re
+import sys
 import copy
 import yaml
 import json
@@ -978,7 +979,6 @@ class KrollUploadPrescription:
 
         if look_in_grids:
             for word_ix, word_data in enumerate(search_result):
-                print(word_data)
                 for pos_ix, pos_data in enumerate(word_data["positions"]):
                     pos_details = pos_data["pos_details"]
                     if pos_details["grid"] not in look_in_grids:
@@ -1082,10 +1082,16 @@ class KrollUploadPrescription:
                 "traceback": tb
             }
 
+            self.logging.error(error_details)
+
         response = {
             return_type: message,
             "error_details": error_details
         }
+
+        if return_type == "error":
+            print(message, file=sys.stderr)
+            sys.exit(1)
 
         return response
 
@@ -1142,7 +1148,6 @@ class KrollUploadPrescription:
         with open(flow_config_path) as yml_file:
             config = yaml.safe_load(yml_file)
             self.logging.info(f"Automation flow loaded successfully.")
-            print(config)
 
             return config
 

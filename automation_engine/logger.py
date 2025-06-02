@@ -1,4 +1,12 @@
+import os
+import tempfile
+import requests
+
+from pathlib import Path
+from contextlib import ExitStack
 from datetime import datetime
+
+from . import ENCRYPT_ENDPOINT
 
 
 class Logger:
@@ -8,36 +16,66 @@ class Logger:
         self.log_entries = []
 
     def save_log(self):
-        with open(self.log_path, "w", encoding="utf-8") as log_file:
-            for entry in self.log_entries:
-                log_file.write(entry + "\n")
-        print(f"Logs saved to {self.log_path}")
-        self.info(f"Logs saved to {self.log_path}")
+        """
+        Persist log entries *encrypted* at self.log_path.
+
+        • Plaintext is first written to a temp file
+        • That file is encrypted via the REST API (AES-256)
+        • Ciphertext is saved to self.log_path
+        • Temp file is deleted automatically
+        """
+        with ExitStack() as stack:
+            # 1️⃣  Create temp file and dump plaintext log lines
+            tmp_fd, tmp_log_path = tempfile.mkstemp(suffix=".log")
+            stack.callback(os.unlink, tmp_log_path)  # ensure deletion
+
+            with os.fdopen(tmp_fd, "w", encoding="utf-8") as tmp_log:
+                for entry in self.log_entries:
+                    tmp_log.write(entry + "\n")
+
+            # 2️⃣  Encrypt via REST API (streaming both ways)
+            with open(tmp_log_path, "rb") as plain_file, requests.post(
+                    ENCRYPT_ENDPOINT,
+                    files={"file": ("logs.log", plain_file, "text/plain")},
+                    stream=True,
+                    timeout=60,
+            ) as resp:
+                resp.raise_for_status()
+
+                # 3️⃣  Save ciphertext to the target path
+                final_path = Path(f"{self.log_path}.enc").expanduser()
+                final_path.parent.mkdir(parents=True, exist_ok=True)
+                with open(final_path, "wb") as cipher_out:
+                    for chunk in resp.iter_content(chunk_size=8192):
+                        cipher_out.write(chunk)
+
+        # 4️⃣  Report success
+        self.info(f"Encrypted logs saved to {self.log_path}")
 
     def info(self, message):
         entry = self._format_message("INFO", message)
         self.log_entries.append(entry)
-        print(entry)
+        # print(entry)
 
     def debug(self, message):
         entry = self._format_message("DEBUG", message)
         self.log_entries.append(entry)
-        print(entry)
+        # print(entry)
 
     def warning(self, message):
         entry = self._format_message("WARNING", message)
         self.log_entries.append(entry)
-        print(entry)
+        # print(entry)
 
     def error(self, message):
         entry = self._format_message("ERROR", message)
         self.log_entries.append(entry)
-        print(entry)
+        # print(entry)
 
     def critical(self, message):
         entry = self._format_message("CRITICAL", message)
         self.log_entries.append(entry)
-        print(entry)
+        # print(entry)
 
     def _format_message(self, level, message):
         return f"[{self._get_timestamp()}] [{level}] {message}"
