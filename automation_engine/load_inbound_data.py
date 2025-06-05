@@ -1,5 +1,6 @@
 import os
 import re
+import sys
 import time
 import json
 import shutil
@@ -7,17 +8,20 @@ import base64
 import string
 import random
 import requests
+import tempfile
 import traceback
 
 from datetime import datetime
 
 from pathlib import Path
+from contextlib import ExitStack
+
 from .logger import Logger
 from .ui_actions import UIAction
 from .ui_analysis import UIAnalysis
 from .win_software_controller import WinSoftwareManager
 
-from . import RXS_EXTRACTOR_URL, COMPARE_PDF_URL, SCRIPT_TITLE
+from . import RXS_EXTRACTOR_URL, ENCRYPT_ENDPOINT, COMPARE_PDF_URL, SCRIPT_TITLE
 
 
 class CollectInboundData:
@@ -113,51 +117,13 @@ class CollectInboundData:
         except Exception:
             return step_status, step_message
 
-        last_step = self.automation_flow["process_last_step"]
-        if not last_step or last_step == "loaded-kroll":
-            self.ui_action.alt_hotkey("x")
-            current_screen = self._get_current_screen(looking_for=["kroll_screen"])
-            if current_screen == "kroll_screen":
-                step_status = True
-                return step_status, ""
+        self.ui_action.alt_hotkey("x")
+        current_screen = self._get_current_screen(looking_for=["kroll_screen"])
+        if current_screen == "kroll_screen":
+            step_status = True
+            return step_status, ""
 
-        elif last_step == "selected-patient":
-            current_screen = self._get_current_screen(looking_for=["drop_off"], action_cmd="f11")
-            if current_screen == "drop_off":
-                step_status = True
-                return step_status, ""
-
-        elif last_step in ["selected-doctor", "uploaded-script-file", "selected-drugs"]:
-            current_screen = self._get_current_screen(looking_for=["drop_off", "upload_prescription"])
-            if current_screen == "upload_prescription":
-                search_for = ["cancel"]
-                look_in_grids = [2]
-                search_result = self._find_words_positions(search_for, look_in_grids)
-
-                cancel_button = []
-                for word in search_result:
-                    if word["word"] in "cancel" and len(word["positions"]):
-                        cancel_button = word["positions"][0]["pos_details"]["position"]
-                        break
-
-                if not len(cancel_button):
-                    step_message = "Unable to cancel upload scanning, please do it manually."
-                    return step_status, step_message
-
-                px, py = cancel_button
-                px += self.kr_x
-                py += self.kr_y
-
-                self.ui_action.move_cursor_at(px, py)
-                self.ui_action.click_at(px, py)
-
-            self.ui_action.action("f11")
-            current_screen = self._get_current_screen(looking_for=["drop_off"])
-            if current_screen == "drop_off":
-                step_status = True
-                return step_status, ""
-        elif last_step in ["selected-drugs", "completed"]:
-            step_message = "prescription details updated already"
+        self.ui_action.sleep(2)
 
         return step_status, step_message
 
@@ -196,7 +162,7 @@ class CollectInboundData:
         for char in "pending":
             self.ui_action.action(char)
         self.ui_action.action("enter")
-        for _ in range(3):
+        for _ in range(3):      # 4 for other than pending
             self.ui_action.action("tab")
 
         number_of_docs = 0
@@ -281,7 +247,7 @@ class CollectInboundData:
 
             if inbound_screen:
                 self.ui_action.action("down")
-                # if number_of_docs == 4:
+                # if number_of_docs == 1:
                 #     break
                 continue
 
@@ -319,37 +285,41 @@ class CollectInboundData:
             medicines = extracted_data.get("Medicine-Details", [])
 
             if len(medicines):
-                document_full_name = os.path.split(document_path)[-1]
+                document_full_name = f"{os.path.split(document_path)[-1]}.enc"
                 # document_name = document_full_name.split(".")[0]
                 document_folder = os.path.join(work_id_path, document_full_name)
                 os.makedirs(document_folder, exist_ok=True)
 
                 sample_path = os.path.join(document_folder, document_full_name)
-                extracted_path = os.path.join(document_folder, "extraction.json")
-                prescription_path = os.path.join(document_folder, "prescription.json")
-                pdf_path = os.path.join(document_folder, "sample.pdf")
+                extracted_path = os.path.join(document_folder, "extraction.json.enc")
+                prescription_path = os.path.join(document_folder, "prescription.json.enc")
+                pdf_enc_path = os.path.join(document_folder, "sample.pdf.enc")
 
-                # move original sample
-                shutil.copy(document_path, sample_path)
+                with ExitStack() as stack:
+                    # 1️⃣ handle original sample PDF → encrypt → store as .enc
+                    tmp_fd, tmp_sample = tempfile.mkstemp(suffix=".pdf")
+                    stack.callback(os.unlink, tmp_sample)
+                    with os.fdopen(tmp_fd, "wb") as tmp_out, open(document_path, "rb") as src:
+                        shutil.copyfileobj(src, tmp_out)
+                    self._encrypt_temp_and_save(tmp_sample, sample_path, document_full_name, "application/pdf")
 
-                # save pdf version of sample from extraction
-                if "PDF" in extracted_data.keys():
-                    pdf_base64 = extracted_data.get("PDF", "").strip()
-                    if len(pdf_base64):
-                        pdf_data = base64.b64decode(pdf_base64)
+                    # 2️⃣ pull PDF inside JSON extraction and encrypt (if present)
+                    pdf_base64 = extracted_data.pop("PDF", "").strip()
+                    if pdf_base64:
+                        tmp_fd, tmp_pdf = tempfile.mkstemp(suffix=".pdf")
+                        stack.callback(os.unlink, tmp_pdf)
+                        with os.fdopen(tmp_fd, "wb") as tmp_pdf_f:
+                            tmp_pdf_f.write(base64.b64decode(pdf_base64))
+                        self._encrypt_temp_and_save(tmp_pdf, pdf_enc_path, "sample.pdf", "application/pdf")
 
-                        with open(pdf_path, 'wb') as pdf_file:
-                            pdf_file.write(pdf_data)
+                    # 3️⃣ save extracted_data & prescription JSONs → encrypt
+                    tmp_fd, tmp_json = tempfile.mkstemp(suffix=".json")
+                    stack.callback(os.unlink, tmp_json)
+                    with os.fdopen(tmp_fd, "w", encoding="utf-8") as tmp_json_f:
+                        json.dump(extracted_data, tmp_json_f, indent=4, ensure_ascii=False)
 
-                    extracted_data.pop("PDF", None)
-
-                # save extracted data in json format
-                with open(extracted_path, "w") as fd:
-                    json.dump(extracted_data, fd, indent=4)
-
-                # save extracted data in json format as prescription data
-                with open(prescription_path, "w") as fd:
-                    json.dump(extracted_data, fd, indent=4)
+                    self._encrypt_temp_and_save(tmp_json, extracted_path, "extraction.json", "application/json")
+                    shutil.copyfile(extracted_path, prescription_path)  # ciphertext identical
 
                 pres_documents.append(sample_path)
                 self.logging.info(f"Inbound Document #{doc_ix} moved to work item.")
@@ -365,6 +335,20 @@ class CollectInboundData:
 
         step_status = True
         return step_status, "", pres_documents, work_id
+
+    @staticmethod
+    def _encrypt_temp_and_save(tmp_path: str, final_path: str, filename: str, mime: str) -> None:
+        """Stream-encrypt tmp_path via REST and store ciphertext to final_path."""
+        with open(tmp_path, "rb") as plain_file, requests.post(
+                ENCRYPT_ENDPOINT,
+                files={"file": (filename, plain_file, mime)},
+                stream=True,
+                timeout=60,
+        ) as resp:
+            resp.raise_for_status()
+            with open(final_path, "wb") as cipher_out:
+                for chunk in resp.iter_content(chunk_size=8192):
+                    cipher_out.write(chunk)
 
     def _find_words_positions(
             self, search_for: list, look_in_grids: list = None, screen_data=0, right_node=0
@@ -453,6 +437,11 @@ class CollectInboundData:
             return_type: message,
             "error_details": error_details
         }
+
+        if return_type == "error":
+            print(f"error: Unable to collect inbound documents - either list is empty or kroll not on starting screen. "
+                  f"Please Check!")
+            sys.exit(1)
 
         return response
 

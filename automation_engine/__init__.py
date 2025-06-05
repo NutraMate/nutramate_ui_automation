@@ -10,7 +10,6 @@ DECRYPT_ENDPOINT = f"{AWS_GPU}/crypto/decrypt/"
 SCREEN_ANALYSIS_URL = f"{AWS_UI_ANALYSIS}/process_screenshot/"
 COMPARE_PDF_URL = f"{AWS_UI_ANALYSIS}/pdf/compare/"
 
-KROLL_TITLE = "1-"
 
 LOCAL_RUN = os.getenv("LOCAL_RUN", None)
 if LOCAL_RUN:

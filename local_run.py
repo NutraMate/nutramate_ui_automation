@@ -12,11 +12,11 @@ from pathlib import Path
 # Handle imports with fallback for different import structures
 try:
     from .automation_engine.kroll_upload_prescription import KrollUploadPrescription
-    # from .automation_engine.load_inbound_data import CollectInboundData
+    from .automation_engine.load_inbound_data import CollectInboundData
 except (ImportError, ModuleNotFoundError):
     try:
         from automation_engine.kroll_upload_prescription import KrollUploadPrescription
-        # from automation_engine.load_inbound_data import CollectInboundData
+        from automation_engine.load_inbound_data import CollectInboundData
     except (ImportError, ModuleNotFoundError) as e:
         print(f"Error importing required modules: {e}")
         sys.exit(1)
