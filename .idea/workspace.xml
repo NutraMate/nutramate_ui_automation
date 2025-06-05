@@ -8,8 +8,9 @@
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/automation_engine/__init__.py" beforeDir="false" afterPath="$PROJECT_DIR$/automation_engine/__init__.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/automation_engine/kroll_upload_prescription.py" beforeDir="false" afterPath="$PROJECT_DIR$/automation_engine/kroll_upload_prescription.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/automation_engine/load_inbound_data.py" beforeDir="false" afterPath="$PROJECT_DIR$/automation_engine/load_inbound_data.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/automation_engine/logger.py" beforeDir="false" afterPath="$PROJECT_DIR$/automation_engine/logger.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/prescription_uploader.exe" beforeDir="false" afterPath="$PROJECT_DIR$/prescription_uploader.exe" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/requirements.txt" beforeDir="false" afterPath="$PROJECT_DIR$/requirements.txt" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/run.py" beforeDir="false" afterPath="$PROJECT_DIR$/run.py" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
@@ -59,5 +60,16 @@
       <updated>1748087159880</updated>
     </task>
     <servers />
+  </component>
+  <component name="Vcs.Log.Tabs.Properties">
+    <option name="TAB_STATES">
+      <map>
+        <entry key="MAIN">
+          <value>
+            <State />
+          </value>
+        </entry>
+      </map>
+    </option>
   </component>
 </project>

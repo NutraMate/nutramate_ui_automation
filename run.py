@@ -44,43 +44,36 @@ def run_uploader(exe_path: str | Path,
     cmd = ["python", str(exe_path), "upload", "--folder", str(folder_path)]
     print(f"\n▶ Running: {' '.join(cmd)}\n")
 
-    proc = subprocess.Popen(
+    cp = subprocess.run(
         cmd,
         cwd=working_dir,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,   # merge stderr into stdout
-        text=True,
+        capture_output=True,  # sets stdout/stderr = PIPE for us
+        text=True,  # decode bytes -> str using *encoding*
         encoding=encoding,
-        bufsize=1                  # line-buffered
+        timeout=timeout,
     )
 
-    output: List[str] = []
-    try:
-        # Stream each line live
-        for line in proc.stdout:
-            print(line, end="")     # echo to console
-            output.append(line.rstrip("\n"))
-        proc.wait(timeout=timeout)
-    finally:
-        # Make absolutely sure the pipe is closed
-        if proc.stdout:
-            proc.stdout.close()
+    print(cp.stdout, end="")
+    lines: List[str] = cp.stdout.splitlines()  # single pass / no strip-restrip dance
 
-    return proc.returncode, output
+    return cp.returncode, lines
 
 
 if __name__ == "__main__":
     # ──── USER-SUPPLIED SETTINGS ───────────────────────────────────────────
     EXE_PATH = r"local_run.py"
 
-    FOLDER_PATH = (r"C:\Users\kroll.KFP\AppData\Roaming\NedAI\NutramateUIAgent\storage_old\Scanned_20250515170053"
-                  r"\scanned_d4f49.jpg")
+    FOLDER_PATH = (r"C:\Users\kroll.KFP\AppData\Roaming\NedAI\NutramateUIAgent\storage\WID-123"
+                  r"\Test Sample.png.enc")
     # FOLDER_PATH = r"C:\Users\kroll.KFP\AppData\Roaming\NedAI\NutramateUIAgent\storage\WorkItem_15_May\page_2.png"
     WORKING_DIR = None  # e.g. r"C:\Program Files\NedAI" or leave as None
     # ────────────────────────────────────────────────────────────────────────
 
     exit_code, log_lines = run_uploader(EXE_PATH, FOLDER_PATH, WORKING_DIR)
+    last_message = log_lines[-1]
     print(f"\n▶ Process finished with exit code {exit_code}")
     print("Last Log Line:", log_lines[-1])
-    # You now have every line in `log_lines` if you want to parse or save it:
-    # Path("uploader.log").write_text("\n".join(log_lines), encoding="utf-8")
+
+    if exit_code == 1:
+        e = str(last_message).split(":")[-1].strip()
+        print(f"raise KrollError({e})")

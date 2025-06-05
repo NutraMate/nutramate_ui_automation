@@ -20,7 +20,7 @@ from .ui_actions import UIAction
 from .ui_analysis import UIAnalysis
 from .win_software_controller import WinSoftwareManager
 
-from . import KROLL_TITLE, SCRIPT_TITLE, DECRYPT_ENDPOINT
+from . import SCRIPT_TITLE, DECRYPT_ENDPOINT
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_FLOW_CONFIG = os.path.join(
@@ -212,8 +212,18 @@ class KrollUploadPrescription:
         step_status = False
         step_message = "not able to find kroll window, please open and login into kroll."
 
-        manager = WinSoftwareManager(keyword=KROLL_TITLE, logger=self.logging)
-        manager.get_all_titles()
+        manager = WinSoftwareManager(keyword="", logger=self.logging)
+        apps = manager.get_all_titles()
+        pattern = re.compile(r'^\d+-.*')
+        filtered_apps = [app for app in apps if pattern.match(app)]
+        self.logging.info(f"Filtered applications: {filtered_apps}")
+        kroll_app = filtered_apps[0] if filtered_apps else None
+
+        if not kroll_app:
+            return step_status, step_message
+
+        manager = WinSoftwareManager(keyword=kroll_app, logger=self.logging)
+
         try:
             hwnd = manager.open_software()
             manager.center_window(hwnd)
@@ -226,10 +236,9 @@ class KrollUploadPrescription:
             self.logging.info(f"Kroll window coordinates: {((self.kr_x, self.kr_y), (self.kr_w, self.kr_h))}")
 
         except Exception:
-            return step_status, "kroll window is not opened, kindly open and login into kroll"
+            return step_status, step_message
 
         last_step = self.automation_flow["process_last_step"]
-
         if not last_step or last_step == "loaded-kroll":
             self.ui_action.alt_hotkey("x")
             current_screen = self._get_current_screen(looking_for=["kroll_screen"])
@@ -1090,7 +1099,7 @@ class KrollUploadPrescription:
         }
 
         if return_type == "error":
-            print(message, file=sys.stderr)
+            print(f"error: {message}")
             sys.exit(1)
 
         return response

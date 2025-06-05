@@ -8,8 +8,8 @@ RXS_EXTRACTOR_URL = f"{AWS_GPU}/rxs_extractor/upload-prescription"
 ENCRYPT_ENDPOINT = f"{AWS_GPU}/crypto/encrypt/"
 DECRYPT_ENDPOINT = f"{AWS_GPU}/crypto/decrypt/"
 SCREEN_ANALYSIS_URL = f"{AWS_UI_ANALYSIS}/process_screenshot/"
+COMPARE_PDF_URL = f"{AWS_UI_ANALYSIS}/pdf/compare/"
 
-USE_LLM = True
 KROLL_TITLE = "1-"
 
 LOCAL_RUN = os.getenv("LOCAL_RUN", None)

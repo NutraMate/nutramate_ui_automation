@@ -1,6 +1,6 @@
 import os
+import re
 import time
-import fitz
 import json
 import shutil
 import base64
@@ -9,16 +9,15 @@ import random
 import requests
 import traceback
 
-import numpy as np
-
 from datetime import datetime
 
+from pathlib import Path
 from .logger import Logger
 from .ui_actions import UIAction
 from .ui_analysis import UIAnalysis
 from .win_software_controller import WinSoftwareManager
 
-from . import RXS_EXTRACTOR_URL, USE_LLM, KROLL_TITLE, SCRIPT_TITLE
+from . import RXS_EXTRACTOR_URL, COMPARE_PDF_URL, SCRIPT_TITLE
 
 
 class CollectInboundData:
@@ -86,9 +85,20 @@ class CollectInboundData:
     def _step1__open_kroll_window(self) -> tuple[bool, str]:
 
         step_status = False
+        step_message = "not able to find kroll window, please open and login into kroll."
 
-        manager = WinSoftwareManager(keyword=KROLL_TITLE, logger=self.logging)
-        manager.get_all_titles()
+        manager = WinSoftwareManager(keyword="", logger=self.logging)
+        apps = manager.get_all_titles()
+        pattern = re.compile(r'^\d+-.*')
+        filtered_apps = [app for app in apps if pattern.match(app)]
+        self.logging.info(f"Filtered applications: {filtered_apps}")
+        kroll_app = filtered_apps[0] if filtered_apps else None
+
+        if not kroll_app:
+            return step_status, step_message
+
+        manager = WinSoftwareManager(keyword=kroll_app, logger=self.logging)
+
         try:
             hwnd = manager.open_software()
             manager.center_window(hwnd)
@@ -99,22 +109,57 @@ class CollectInboundData:
 
             self.ui_action.update_coors([self.kr_x, self.kr_y, self.kr_w, self.kr_h])
             self.logging.info(f"Kroll window coordinates: {((self.kr_x, self.kr_y), (self.kr_w, self.kr_h))}")
+
         except Exception:
-            return step_status, "kroll window is not opened, kindly open and login into kroll"
+            return step_status, step_message
 
-        self.ui_action.alt_hotkey("x")
-        current_screen = self._get_current_screen(looking_for=["alt_drug_profile", "kroll_screen"])
-
-        if current_screen == "alt_drug_profile":
-            self.ui_action.action("esc")
+        last_step = self.automation_flow["process_last_step"]
+        if not last_step or last_step == "loaded-kroll":
             self.ui_action.alt_hotkey("x")
             current_screen = self._get_current_screen(looking_for=["kroll_screen"])
+            if current_screen == "kroll_screen":
+                step_status = True
+                return step_status, ""
 
-        if current_screen == "kroll_screen":
-            step_status = True
-            return step_status, ""
+        elif last_step == "selected-patient":
+            current_screen = self._get_current_screen(looking_for=["drop_off"], action_cmd="f11")
+            if current_screen == "drop_off":
+                step_status = True
+                return step_status, ""
 
-        return step_status, "not able to find kroll window, please open and login into kroll."
+        elif last_step in ["selected-doctor", "uploaded-script-file", "selected-drugs"]:
+            current_screen = self._get_current_screen(looking_for=["drop_off", "upload_prescription"])
+            if current_screen == "upload_prescription":
+                search_for = ["cancel"]
+                look_in_grids = [2]
+                search_result = self._find_words_positions(search_for, look_in_grids)
+
+                cancel_button = []
+                for word in search_result:
+                    if word["word"] in "cancel" and len(word["positions"]):
+                        cancel_button = word["positions"][0]["pos_details"]["position"]
+                        break
+
+                if not len(cancel_button):
+                    step_message = "Unable to cancel upload scanning, please do it manually."
+                    return step_status, step_message
+
+                px, py = cancel_button
+                px += self.kr_x
+                py += self.kr_y
+
+                self.ui_action.move_cursor_at(px, py)
+                self.ui_action.click_at(px, py)
+
+            self.ui_action.action("f11")
+            current_screen = self._get_current_screen(looking_for=["drop_off"])
+            if current_screen == "drop_off":
+                step_status = True
+                return step_status, ""
+        elif last_step in ["selected-drugs", "completed"]:
+            step_message = "prescription details updated already"
+
+        return step_status, step_message
 
     def _step2__load_inbound_docs(self) -> tuple[bool, str, list]:
         step_status = False
@@ -123,7 +168,8 @@ class CollectInboundData:
 
         # 1. select inbound
         search_for = ["inbound docs"]
-        search_result = self._find_words_positions(search_for, screen_section="quad_2")
+        look_in_grids = [2]
+        search_result = self._find_words_positions(search_for, look_in_grids)
 
         inbound_pos = []
         for word in search_result:
@@ -167,7 +213,8 @@ class CollectInboundData:
             print_to_pdf = False
             for _ in range(retry):
                 search_for = ["microsoft print to pdf"]
-                search_result = self._find_words_positions(search_for, screen_section="quad_1")
+                look_in_grids = [1]
+                search_result = self._find_words_positions(search_for, look_in_grids)
 
                 for word in search_result:
                     if word["word"] in search_for and len(word["positions"]):
@@ -187,7 +234,8 @@ class CollectInboundData:
             self.ui_action.sleep(1)
 
             search_for = ["confirm save as"]
-            search_result = self._find_words_positions(search_for, screen_section="quad_1")
+            look_in_grids = [1]
+            search_result = self._find_words_positions(search_for, look_in_grids)
 
             self.logging.info(f"Confirm Save as: {len(search_result) == 0}")
             if len(search_result):
@@ -203,7 +251,7 @@ class CollectInboundData:
                 self.logging.info(f"Last Document: {last_doc_path}")
                 self.logging.info(f"Current Document: {current_doc_path}")
 
-                sub_step_status, content_match = self._compare_pdf_images(last_doc_path, current_doc_path)
+                sub_step_status, content_match = self._compare_pdf(last_doc_path, current_doc_path)
                 if not sub_step_status:
                     return step_status, content_match, inbound_documents
 
@@ -222,7 +270,9 @@ class CollectInboundData:
 
             inbound_screen = False
             for _ in range(retry):
-                search_result = self._find_words_positions(search_for, screen_section="quad_2")
+                look_in_grids = [2]
+                search_result = self._find_words_positions(search_for, look_in_grids, right_node=1)
+
                 if len(search_result):
                     word = search_result[0]
                     if word["word"] in search_for and len(word["positions"]):
@@ -317,16 +367,12 @@ class CollectInboundData:
         return step_status, "", pres_documents, work_id
 
     def _find_words_positions(
-            self, search_for: list, screen_section: str = "full", screen_data=0, right_node=0
+            self, search_for: list, look_in_grids: list = None, screen_data=0, right_node=0
     ) -> list:
         rt_params = {"screen_data": screen_data, "right_node": right_node}
 
         screenshot = self.ui_action.screenshot()
-        ui_web_agent = UIAnalysis(
-            screenshot,
-            screen_section=screen_section,
-            logger=self.logging,
-        )
+        ui_web_agent = UIAnalysis(screenshot, logger=self.logging)
         res = ui_web_agent.find_words_positions(search_for, rt_params)
 
         search_result = []
@@ -334,6 +380,15 @@ class CollectInboundData:
             for word in res["words_positions"]:
                 if word["word"] == s_word:
                     search_result.append(word)
+
+        if look_in_grids:
+            for word_ix, word_data in enumerate(search_result):
+                for pos_ix, pos_data in enumerate(word_data["positions"]):
+                    pos_details = pos_data["pos_details"]
+                    if pos_details["grid"] not in look_in_grids:
+                        search_result[word_ix]["positions"].pop(pos_ix)
+
+            self.logging.info(f"Filtered Word List: {search_result}")
 
         return search_result
 
@@ -359,16 +414,12 @@ class CollectInboundData:
 
         return current_screen
 
-    def _on_which_screen(self, screen_section: str = "full") -> bool:
+    def _on_which_screen(self) -> bool:
         self.ui_action.sleep(0.5)
         rt_params = {}
 
         screenshot = self.ui_action.screenshot()
-        ui_web_agent = UIAnalysis(
-            screenshot,
-            screen_section=screen_section,
-            logger=self.logging,
-        )
+        ui_web_agent = UIAnalysis(screenshot, logger=self.logging)
         res = ui_web_agent.on_which_screen(rt_params)
         screen_name = res.get("screen_name", False)
 
@@ -423,99 +474,43 @@ class CollectInboundData:
         name += ''.join(random.choice(letters) for _ in range(length - 1))
         return name
 
-    def _compare_pdf_images(self, pdf_path1, pdf_path2, matrix=fitz.Matrix(1, 1)) -> [bool, bool | str]:
-        """
-        Compare two PDF files visually by rendering their pages to images and comparing
-        the resulting NumPy arrays. Includes debug print statements for detailed trace.
+    @staticmethod
+    def _compare_pdf(pdf_path1, pdf_path2, timeout: int = 30) -> [bool, bool | str]:
+        step_status: bool = False  # did the step itself succeed?
 
-        Args:
-            pdf_path1 (str): Path to the first PDF file.
-            pdf_path2 (str): Path to the second PDF file.
-            matrix (fitz.Matrix): Transformation matrix to adjust rendering resolution.
+        # ---------------------------------------------------------------
+        # Upload & call the endpoint
+        # ---------------------------------------------------------------
+        try:
+            with open(pdf_path1, "rb") as f1, open(pdf_path2, "rb") as f2:
+                files = {
+                    "pdf1": (Path(pdf_path1).name, f1, "application/pdf"),
+                    "pdf2": (Path(pdf_path2).name, f2, "application/pdf"),
+                }
+                resp = requests.post(COMPARE_PDF_URL, files=files, timeout=timeout)
 
-        Returns:
-            bool: True if all pages are visually identical, False otherwise.
-        """
-        step_status = False
+            # -----------------------------------------------------------
+            # Handle non-200 responses
+            # -----------------------------------------------------------
+            if resp.status_code != 200:
+                docs_matched = f"API error {resp.status_code}: {resp.text}"
+                return step_status, docs_matched
 
-        status, doc1 = self._open_pdf(pdf_path1)
-        if not status:
-            return step_status, doc1
+            # -----------------------------------------------------------
+            # Parse JSON payload
+            # -----------------------------------------------------------
+            data = resp.json()
 
-        status, doc2 = self._open_pdf(pdf_path2)
-        if not status:
-            return step_status, doc2
-
-        step_status = True
-        docs_matched = False
-
-        # Quick check: if page counts differ, PDFs are not identical.
-        if len(doc1) != len(doc2):
-            self.logging.info(f"Page count mismatch: PDF1 has {len(doc1)} pages, PDF2 has {len(doc2)} pages.")
-            return step_status, docs_matched
-
-        differences = []
-        # Compare each page.
-        for i in range(len(doc1)):
-
-            arr1 = self._page_to_array(doc1[i], matrix)
-            arr2 = self._page_to_array(doc2[i], matrix)
-
-            if arr1.shape != arr2.shape:
-                diff = 100.0  # Consider a shape mismatch as 100% difference.
+            if data.get("status") == "success":
+                step_status = True
+                docs_matched = bool(data.get("identical"))
             else:
-                diff_mask = (arr1 != arr2)
-                count_diff = np.count_nonzero(diff_mask)
-                total_pixels = arr1.size
-                diff = (count_diff / total_pixels) * 100
+                docs_matched = data.get("message", "Unknown API response")
 
-            differences.append(diff)
-
-        avg_diff = sum(differences) / len(differences)
-        self.logging.info(f"Average difference: {avg_diff:.2f}%")
-
-        if round(avg_diff) == 0:
-            self.logging.info("The PDF files are visually identical.")
-            docs_matched = True
-        else:
-            self.logging.info("The PDF files are different.")
+        except Exception as exc:  # noqa: BLE001
+            docs_matched = f"Exception calling compare API: {exc}"
 
         return step_status, docs_matched
-
-    def _open_pdf(self, pdf_path: str) -> [bool, fitz.Document | str]:
-        step_status = False
-        retry = self.default_retry
-
-        for ix in range(retry):
-            try:
-                doc = fitz.open(pdf_path)
-                step_status = True
-                return step_status, doc
-            except Exception:
-                self.logging.info(f"unable to load {pdf_path}, attempt - {ix+1}")
-                self.ui_action.sleep(1)
-
-        return step_status, f"unable to load pdf: {pdf_path}, please try again!"
-
-    @staticmethod
-    def _page_to_array(page, matrix=fitz.Matrix(1, 1)):
-        """
-        Render a PDF page to a NumPy array.
-
-        Args:
-            page (fitz.Page): The PDF page.
-            matrix (fitz.Matrix): Transformation matrix for scaling the page.
-
-        Returns:
-            np.ndarray: NumPy array representation of the page image.
-        """
-        pix = page.get_pixmap(matrix=matrix)
-        arr = np.frombuffer(pix.samples, dtype=np.uint8)
-        if pix.n >= 3:
-            arr = arr.reshape(pix.height, pix.width, pix.n)
-        else:
-            arr = arr.reshape(pix.height, pix.width)
-        return arr
 
     @staticmethod
     def _check_server_status():
@@ -530,7 +525,6 @@ class CollectInboundData:
         with open(file_path, 'rb') as file:
             response = requests.post(
                 RXS_EXTRACTOR_URL,
-                data={"use_llm": USE_LLM},
                 files={"prescription_file": file}
             )
 
