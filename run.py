@@ -66,7 +66,7 @@ if __name__ == "__main__":
 
     FOLDER_PATH = (r"C:\Users\kroll.KFP\AppData\Roaming\NedAI\NutramateUIAgent\storage\WID-123"
                   r"\Test Sample.png.enc")
-    # FOLDER_PATH = r"C:\Users\kroll.KFP\AppData\Roaming\NedAI\NutramateUIAgent\storage\WorkItem_15_May\page_2.png"
+    # FOLDER_PATH = r"C:\Users\parag\AppData\Roaming\NedAI\NutramateUIAgent\storage\WID\1.jpg.enc"
     WORKING_DIR = None  # e.g. r"C:\Program Files\NedAI" or leave as None
     # ────────────────────────────────────────────────────────────────────────
 
