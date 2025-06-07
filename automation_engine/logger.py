@@ -8,6 +8,8 @@ from datetime import datetime
 
 from . import ENCRYPT_ENDPOINT
 
+LOCAL_RUN = os.getenv("LOCAL_RUN", None)
+
 
 class Logger:
 
@@ -55,27 +57,32 @@ class Logger:
     def info(self, message):
         entry = self._format_message("INFO", message)
         self.log_entries.append(entry)
-        # print(entry)
+        if LOCAL_RUN:
+            print(entry)
 
     def debug(self, message):
         entry = self._format_message("DEBUG", message)
         self.log_entries.append(entry)
-        # print(entry)
+        if LOCAL_RUN:
+            print(entry)
 
     def warning(self, message):
         entry = self._format_message("WARNING", message)
         self.log_entries.append(entry)
-        # print(entry)
+        if LOCAL_RUN:
+            print(entry)
 
     def error(self, message):
         entry = self._format_message("ERROR", message)
         self.log_entries.append(entry)
-        # print(entry)
+        if LOCAL_RUN:
+            print(entry)
 
     def critical(self, message):
         entry = self._format_message("CRITICAL", message)
         self.log_entries.append(entry)
-        # print(entry)
+        if LOCAL_RUN:
+            print(entry)
 
     def _format_message(self, level, message):
         return f"[{self._get_timestamp()}] [{level}] {message}"

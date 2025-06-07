@@ -901,17 +901,18 @@ class KrollUploadPrescription:
         self.logging.info(f"AUTH QTY: {auth_qty}")
 
         refill_pos = []
-        # search_for = ["refills"]
-        # search_result = self._find_words_positions(search_for, screen_section="quad_4", right_node=1)
-        #
-        # for word in search_result:
-        #     if word["word"] in search_for and len(word["positions"]):
-        #         if len(word["positions"]):
-        #             px, py = word["positions"][0]["pos_details"]["position"]
-        #             px += self.kr_x
-        #             py += self.kr_y
-        #
-        #             refill_pos = [px, py]
+        search_for = ["refills"]
+        look_in_grids = [4]
+        search_result = self._find_words_positions(search_for, look_in_grids, right_node=1)
+
+        for word in search_result:
+            if word["word"] in search_for and len(word["positions"]):
+                if len(word["positions"]):
+                    px, py = word["positions"][0]["pos_details"]["position"]
+                    px += self.kr_x
+                    py += self.kr_y
+
+                    refill_pos = [px, py]
 
         self.logging.info(f"Refill Position: {refill_pos}")
 
@@ -920,7 +921,6 @@ class KrollUploadPrescription:
             px -= 60
             self.logging.info(f"Qty Position: {(px, py)}")
             self.ui_action.click_at(px, py)
-
         else:
             self.ui_action.action("tab")
 
