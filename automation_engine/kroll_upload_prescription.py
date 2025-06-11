@@ -175,6 +175,7 @@ class KrollUploadPrescription:
 
             # Step 6: Start Adjudication process
             jd_call = self.pr_data["Adjudication-Decision"].lower()
+            self.ui_action.sleep(2)
             if jd_call != "ignore":
                 self.ui_action.sleep(1)
 
@@ -196,7 +197,7 @@ class KrollUploadPrescription:
                 py += self.kr_y
 
                 self.ui_action.move_cursor_at(px, py)
-                # self.ui_action.click_at(px, py)
+                self.ui_action.click_at(px, py)
 
             process_end_time = time.time() - process_start_time
             self.logging.info(f"Process completed in {process_end_time} seconds.")
@@ -637,12 +638,12 @@ class KrollUploadPrescription:
 
         # update rx usage
         self._rx_usage_update(rx_data, pack_size)
-        self.ui_action.sleep(1)
+        self.ui_action.sleep(2)
 
         # save rx
         self.ui_action.ctrl_hotkey("d")
         self.ui_action.ctrl_hotkey("s")
-        self.ui_action.sleep(0.5)
+        self.ui_action.sleep(1)
 
         step_status = True
         return step_status, ""
