@@ -60,7 +60,9 @@ def collect_inbound_data(inbound_storage=None, work_storage=None):
     work_storage = Path(work_storage)
 
     if not inbound_storage.exists():
-        raise FileNotFoundError(f"Inbound storage directory not found: {inbound_storage}")
+        inbound_storage.mkdir(parents=True, exist_ok=True)
+        print(f"Created inbound storage directory: {inbound_storage}")
+        # raise FileNotFoundError(f"Inbound storage directory not found: {inbound_storage}")
 
     if not work_storage.exists():
         work_storage.mkdir(parents=True, exist_ok=True)

@@ -285,47 +285,42 @@ class CollectInboundData:
             medicines = extracted_data.get("Medicine-Details", [])
 
             if len(medicines):
-                document_full_name = f"{os.path.split(document_path)[-1]}.enc"
+                document_full_name = os.path.split(document_path)[-1]
                 # document_name = document_full_name.split(".")[0]
                 document_folder = os.path.join(work_id_path, document_full_name)
                 os.makedirs(document_folder, exist_ok=True)
 
                 sample_path = os.path.join(document_folder, document_full_name)
-                extracted_path = os.path.join(document_folder, "extraction.json.enc")
-                prescription_path = os.path.join(document_folder, "prescription.json.enc")
-                pdf_enc_path = os.path.join(document_folder, "sample.pdf.enc")
+                extracted_path = os.path.join(document_folder, "extraction.json")
+                prescription_path = os.path.join(document_folder, "prescription.json")
+                pdf_path = os.path.join(document_folder, "sample.pdf")
 
-                with ExitStack() as stack:
-                    # 1️⃣ handle original sample PDF → encrypt → store as .enc
-                    tmp_fd, tmp_sample = tempfile.mkstemp(suffix=".pdf")
-                    stack.callback(os.unlink, tmp_sample)
-                    with os.fdopen(tmp_fd, "wb") as tmp_out, open(document_path, "rb") as src:
-                        shutil.copyfileobj(src, tmp_out)
-                    self._encrypt_temp_and_save(tmp_sample, sample_path, document_full_name, "application/pdf")
+                # move original sample
+                shutil.copy(document_path, sample_path)
 
-                    # 2️⃣ pull PDF inside JSON extraction and encrypt (if present)
-                    pdf_base64 = extracted_data.pop("PDF", "").strip()
-                    if pdf_base64:
-                        tmp_fd, tmp_pdf = tempfile.mkstemp(suffix=".pdf")
-                        stack.callback(os.unlink, tmp_pdf)
-                        with os.fdopen(tmp_fd, "wb") as tmp_pdf_f:
-                            tmp_pdf_f.write(base64.b64decode(pdf_base64))
-                        self._encrypt_temp_and_save(tmp_pdf, pdf_enc_path, "sample.pdf", "application/pdf")
+                # save pdf version of sample from extraction
+                if "PDF" in extracted_data.keys():
+                    pdf_base64 = extracted_data.get("PDF", "").strip()
+                    if len(pdf_base64):
+                        pdf_data = base64.b64decode(pdf_base64)
 
-                    # 3️⃣ save extracted_data & prescription JSONs → encrypt
-                    tmp_fd, tmp_json = tempfile.mkstemp(suffix=".json")
-                    stack.callback(os.unlink, tmp_json)
-                    with os.fdopen(tmp_fd, "w", encoding="utf-8") as tmp_json_f:
-                        json.dump(extracted_data, tmp_json_f, indent=4, ensure_ascii=False)
+                        with open(pdf_path, 'wb') as pdf_file:
+                            pdf_file.write(pdf_data)
 
-                    self._encrypt_temp_and_save(tmp_json, extracted_path, "extraction.json", "application/json")
-                    shutil.copyfile(extracted_path, prescription_path)  # ciphertext identical
+                    extracted_data.pop("PDF", None)
+
+                # save extracted data in json format
+                with open(extracted_path, "w") as fd:
+                    json.dump(extracted_data, fd, indent=4)
+
+                # save extracted data in json format as prescription data
+                with open(prescription_path, "w") as fd:
+                    json.dump(extracted_data, fd, indent=4)
 
                 pres_documents.append(sample_path)
                 self.logging.info(f"Inbound Document #{doc_ix} moved to work item.")
             else:
                 self.logging.info(f"Inbound Document #{doc_ix} is not valid prescription.")
-
             doc_ix += 1
             os.remove(document_path)
 

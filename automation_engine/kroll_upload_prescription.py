@@ -56,6 +56,7 @@ class KrollUploadPrescription:
         self.patient_nursing = False
         self.patient_age = 20
 
+        self.qty_pos = []
         self.default_retry = 5
 
     def execute(self) -> dict:
@@ -155,6 +156,8 @@ class KrollUploadPrescription:
                 step_message = "Unable to find current Rx Number."
                 return self._return_response(step_message, return_type="error")
 
+            self._capture_qty_pos()
+
             for drug_idx in range(int(curr_rx), int(rx_count)+1):
                 drug_key = f"drug_{drug_idx}"
                 self.logging.info(f"Uploading, Rx - {drug_key} details")
@@ -175,9 +178,8 @@ class KrollUploadPrescription:
 
             # Step 6: Start Adjudication process
             jd_call = self.pr_data["Adjudication-Decision"].lower()
-            self.ui_action.sleep(2)
+            self.ui_action.sleep(1)
             if jd_call != "ignore":
-                self.ui_action.sleep(1)
 
                 search_for = [jd_call]
                 look_in_grids = [4]
@@ -196,7 +198,7 @@ class KrollUploadPrescription:
                 px += self.kr_x
                 py += self.kr_y
 
-                self.ui_action.move_cursor_at(px, py)
+                # self.ui_action.move_cursor_at(px, py)
                 self.ui_action.click_at(px, py)
 
             process_end_time = time.time() - process_start_time
@@ -274,7 +276,7 @@ class KrollUploadPrescription:
                 px += self.kr_x
                 py += self.kr_y
 
-                self.ui_action.move_cursor_at(px, py)
+                # self.ui_action.move_cursor_at(px, py)
                 self.ui_action.click_at(px, py)
 
             self.ui_action.action("f11")
@@ -464,7 +466,7 @@ class KrollUploadPrescription:
 
             for _ in range(10):
                 self.ui_action.ctrl_hotkey("l")
-                self.ui_action.sleep(0.5)
+                self.ui_action.sleep(1)
 
                 search_for = ["from other file"]
                 look_in_grids = [1]
@@ -500,14 +502,13 @@ class KrollUploadPrescription:
                         prescription_added = self._write_prescription_path()
 
                         if prescription_added:
-                            self.ui_action.sleep(2)
-
                             rx_count_flag = False
                             for _ in range(self.default_retry):
                                 if rx_count_flag:
                                     break
 
                                 search_for = ["# of rxs on page"]
+                                self.ui_action.sleep(1)
                                 search_result = self._find_words_positions(search_for, right_node=1)
 
                                 for word in search_result:
@@ -523,13 +524,15 @@ class KrollUploadPrescription:
                                         self.logging.info(f"Updating # of Rx: {value_text} --- {rx_count}")
                                         if rx_count not in value_text:
 
-                                            px, py = word["positions"][0]["pos_details"]["position"]
-                                            px += self.kr_x + 50
+                                            _, py = word["positions"][0]["pos_details"]["position"]
+                                            px = word["positions"][0]["pos_details"]["coordinate"][2]
+                                            px += self.kr_x
                                             py += self.kr_y
 
                                             self.ui_action.click_at(px, py)
                                             self.ui_action.ctrl_hotkey("a")
                                             self.ui_action.write_text(text=f"{rx_count}")
+                                            self.ui_action.shift_hotkey("tab")
                                         else:
                                             rx_count_flag = True
 
@@ -608,7 +611,7 @@ class KrollUploadPrescription:
                 py += self.kr_y
 
                 self.ui_action.click_at(px, py)
-                self.ui_action.sleep(0.5)
+                self.ui_action.sleep(1)
 
         # select pack size if needed
         pack_size = 0
@@ -638,7 +641,7 @@ class KrollUploadPrescription:
 
         # update rx usage
         self._rx_usage_update(rx_data, pack_size)
-        self.ui_action.sleep(2)
+        self.ui_action.sleep(1)
 
         # save rx
         self.ui_action.ctrl_hotkey("d")
@@ -655,7 +658,15 @@ class KrollUploadPrescription:
         rx_din = rx_data.get("DIN", "")
         rx_type = rx_data.get("NameType", "")
         if rx_din and rx_type == "Brand Name":
-            step_status, step_message = self._search_rx(rx_din, rx_data, search_method="din")
+            step_status, step_message, drop_off_screen = self._search_rx(rx_din, rx_data, search_method="din")
+        else:
+            drop_off_screen = True
+
+        if not drop_off_screen:
+            drop_off_error = (f"Something went wrong; not on the drop-off screen. Try again. "
+                              f"If it still occurs, contact support.")
+            self.logging.error(drop_off_error)
+            return step_status, drop_off_error
 
         if step_status:
             self.logging.info(f"Searched RX using DIN - {rx_din}")
@@ -676,7 +687,13 @@ class KrollUploadPrescription:
                 rx_strength = re.sub(r"[^\d.]", "", rx_strength)
                 rx_search = f"{rx_name},{rx_strength}" if len(rx_strength) else rx_name
 
-                step_status, step_message = self._search_rx(rx_search, rx_data)
+                step_status, step_message, drop_off_screen = self._search_rx(rx_search, rx_data)
+
+                if not drop_off_screen:
+                    drop_off_error = (f"Something went wrong; not on the drop-off screen. Try again. "
+                                      f"If it still occurs, contact support.")
+                    self.logging.error(drop_off_error)
+                    return step_status, drop_off_error
 
                 if step_status:
                     self.logging.info(f"Searched RX using Name & Strength - {rx_name},{rx_strength} ({rx_search})")
@@ -701,26 +718,37 @@ class KrollUploadPrescription:
             rx_found = True
         elif current_screen == "drug_search_list":
 
-            rx_name = rx_data.get("Name", "")
-            rx_strength_org = rx_data.get("Strength", "")
-            brand_name = rx_data["BrandName"]
-            rx_form = rx_data["Form"].lower()
+            search_for = ["no records found"]
+            search_result = self._find_words_positions(search_for)
 
-            table_of = "drug"
-            search_record = {
-                "BrandName": brand_name,
-                "GenericName": rx_name,
-                "Strength": rx_strength_org,
-                "Form": rx_form
-            }
+            record_available = True
+            for word in search_result:
+                if word["word"] in search_for and len(word["positions"]):
+                    text = word["positions"][0]["pos_details"]["text"]
+                    if "no" in text:
+                        record_available = False
 
-            record_pos, step_message = self._extract_table_data(table_of, search_record)
+            if record_available:
+                rx_name = rx_data.get("Name", "")
+                rx_strength_org = rx_data.get("Strength", "")
+                brand_name = rx_data["BrandName"]
+                rx_form = rx_data["Form"].lower()
 
-            if len(record_pos):
-                px, py = record_pos
-                self.ui_action.double_click_at(px, py)
-                self.logging.info(f"Found RX using RX details from search list.")
-                rx_found = True
+                table_of = "drug"
+                search_record = {
+                    "BrandName": brand_name,
+                    "GenericName": rx_name,
+                    "Strength": rx_strength_org,
+                    "Form": rx_form
+                }
+
+                record_pos, step_message = self._extract_table_data(table_of, search_record)
+
+                if len(record_pos):
+                    px, py = record_pos
+                    self.ui_action.double_click_at(px, py)
+                    self.logging.info(f"Found RX using RX details from search list.")
+                    rx_found = True
 
         if not rx_found and search_method == "name":
             self.logging.info("Searching for alternative drug")
@@ -734,31 +762,25 @@ class KrollUploadPrescription:
                                      f"please update right record in form.")
 
                 self.ui_action.action("esc")
-                self.ui_action.sleep(0.5)
+                self.ui_action.sleep(1)
                 self.ui_action.action("f11")
                 self.logging.info(error_message)
 
         drop_off_screen = False
-        if rx_found:
-            loop_count = 0
-            while not drop_off_screen:
-                loop_count += 1
+        loop_count = 0
+        while not drop_off_screen:
+            loop_count += 1
+            self.ui_action.action("f11")
+            current_screen = self._get_current_screen(looking_for=["drop_off", "drug_profile"])
+            if current_screen == "drug_profile":
+                self._handle_pop_ups(search_for=["ok"], look_in_grids=[3, 4])
+            elif current_screen == "drop_off":
+                drop_off_screen = True
 
-                self.ui_action.action("f11")
-                current_screen = self._get_current_screen(looking_for=["drop_off", "drug_profile"])
-                if current_screen == "drug_profile":
-                    self._handle_pop_ups(search_for=["ok"], look_in_grids=[3, 4])
-                    self.ui_action.action("f11")
-                elif current_screen == "drop_off":
-                    drop_off_screen = True
+            if loop_count == 3:
+                break
 
-                if loop_count == 3:
-                    break
-
-        if not drop_off_screen:
-            rx_found = False
-
-        return rx_found, error_message
+        return rx_found, error_message, drop_off_screen
 
     def _select_alternative_drug(self) -> tuple[bool, str]:
         step_status = False
@@ -766,24 +788,36 @@ class KrollUploadPrescription:
 
         self.ui_action.ctrl_hotkey("a")
         self.ui_action.action("enter")
-        self.ui_action.action("enter")
-        self.ui_action.alt_hotkey("g")
 
-        current_screen = self._get_current_screen(looking_for=["alt_drug_profile"])
-        if current_screen == "alt_drug_profile":
+        search_for = ["no records found"]
+        search_result = self._find_words_positions(search_for)
 
-            table_of = "generic_equivalent"
-            search_record = {}
+        record_available = True
+        for word in search_result:
+            if word["word"] in search_for and len(word["positions"]):
+                text = word["positions"][0]["pos_details"]["text"]
+                if "no" in text:
+                    record_available = False
 
-            record_pos, step_message = self._extract_table_data(table_of, search_record)
+        if record_available:
+            self.ui_action.action("enter")
+            self.ui_action.alt_hotkey("g")
 
-            if len(record_pos):
-                px, py = record_pos
-                self.ui_action.click_at(px, py)
-                self.ui_action.action("enter")
+            current_screen = self._get_current_screen(looking_for=["alt_drug_profile"])
+            if current_screen == "alt_drug_profile":
 
-                step_status = True
-                return step_status, ""
+                table_of = "generic_equivalent"
+                search_record = {}
+
+                record_pos, step_message = self._extract_table_data(table_of, search_record)
+
+                if len(record_pos):
+                    px, py = record_pos
+                    self.ui_action.click_at(px, py)
+                    self.ui_action.action("enter")
+
+                    step_status = True
+                    return step_status, ""
 
         return step_status, step_message
 
@@ -880,8 +914,8 @@ class KrollUploadPrescription:
         self.ui_action.ctrl_hotkey("d")
         self.ui_action.action("tab")
         self.ui_action.ctrl_hotkey("a")
-        self.ui_action.action("backspace")
         self.ui_action.write_text(text=sig)
+        self.ui_action.action("tab")
 
         if self.patient_nursing:
             qty = "28"
@@ -901,42 +935,21 @@ class KrollUploadPrescription:
         self.logging.info(f"Days: {days}")
         self.logging.info(f"AUTH QTY: {auth_qty}")
 
-        refill_pos = []
-        search_for = ["refills"]
-        look_in_grids = [4]
-        search_result = self._find_words_positions(search_for, look_in_grids, right_node=1)
-
-        for word in search_result:
-            if word["word"] in search_for and len(word["positions"]):
-                if len(word["positions"]):
-                    px, py = word["positions"][0]["pos_details"]["position"]
-                    px += self.kr_x
-                    py += self.kr_y
-
-                    refill_pos = [px, py]
-
-        self.logging.info(f"Refill Position: {refill_pos}")
-
-        if len(refill_pos):
-            px, py = refill_pos
-            px -= 60
-            self.logging.info(f"Qty Position: {(px, py)}")
+        if len(self.qty_pos):
+            px, py = self.qty_pos
             self.ui_action.click_at(px, py)
         else:
             self.ui_action.action("tab")
 
         self.ui_action.ctrl_hotkey("a")
-        self.ui_action.action("backspace")
         self.ui_action.write_text(text=qty)
 
         self.ui_action.action("tab")
         self.ui_action.ctrl_hotkey("a")
-        self.ui_action.action("backspace")
         self.ui_action.write_text(text=refills)
 
         self.ui_action.action("tab")
         self.ui_action.ctrl_hotkey("a")
-        self.ui_action.action("backspace")
         self.ui_action.write_text(text=days)
 
         self.ui_action.action("tab")
@@ -944,7 +957,38 @@ class KrollUploadPrescription:
         for char in rx_status:
             self.ui_action.action(char)
 
-    def _handle_pop_ups(self, search_for: list, look_in_grids: list, timeout: float = 10, sleep: float = 0.5) -> None:
+    def _capture_qty_pos(self):
+
+        refill_pos = []
+        disp_info_xx = None
+
+        search_for = ["disp qty", "refills"]
+        look_in_grids = [4]
+        search_result = self._find_words_positions(search_for, look_in_grids, right_node=1)
+
+        for word in search_result:
+            if word["word"] == "refills" and len(word["positions"]):
+                if len(word["positions"]):
+                    _, py = word["positions"][0]["pos_details"]["position"]
+                    px = self.kr_x + word["positions"][0]["pos_details"]["coordinate"][0]
+                    py += self.kr_y
+                    refill_pos = [px, py]
+
+                    self.logging.info(f"Refill Position: {refill_pos}")
+
+            if word["word"] == "disp qty" in search_for and len(word["positions"]):
+                if len(word["positions"]):
+                    disp_info_xx = self.kr_x + word["positions"][0]["pos_details"]["coordinate"][2]
+
+                    self.logging.info(f"Disp Qty MaxX: {disp_info_xx}")
+
+        if len(refill_pos) and disp_info_xx:
+            px, py = refill_pos
+            px = (px + disp_info_xx) // 2
+            self.logging.info(f"Qty Position: {(px, py)}")
+            self.qty_pos = [px, py]
+
+    def _handle_pop_ups(self, search_for: list, look_in_grids: list, timeout: float = 10, sleep: float = 1) -> None:
 
         start_time = time.time()
         while True:
@@ -1058,7 +1102,7 @@ class KrollUploadPrescription:
         return current_screen
 
     def _on_which_screen(self) -> bool:
-        self.ui_action.sleep(0.5)
+        self.ui_action.sleep(1)
         rt_params = {}
 
         screenshot = self.ui_action.screenshot()

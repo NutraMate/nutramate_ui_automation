@@ -31,7 +31,7 @@ class UIAction:
 
     def write_text(self, text="", action=None) -> None:
         self.logger.info(f"Writing Text: {text}")
-        pyautogui.write(text)
+        pyautogui.write(text, interval=0.03)
         if action:
             pyautogui.press(action)
 
