@@ -26,7 +26,7 @@ from . import RXS_EXTRACTOR_URL, ENCRYPT_ENDPOINT, COMPARE_PDF_URL, SCRIPT_TITLE
 
 class CollectInboundData:
 
-    def __init__(self, inbound_storage_folder: str, work_storage_folder: str):
+    def __init__(self, inbound_storage_folder: str, work_storage_folder: str, unsecured: bool):
         os.makedirs(inbound_storage_folder, exist_ok=True)
         os.makedirs(work_storage_folder, exist_ok=True)
         logs_file = os.path.join(inbound_storage_folder, "logs.log")
@@ -44,7 +44,8 @@ class CollectInboundData:
         self.kr_x, self.kr_y = 0, 0
         self.kr_w, self.kr_h = self.ui_action.screen_size
 
-        self.default_retry = 5
+        self.default_retry = 7
+        self.unsecured = unsecured
 
     def execute(self):
         try:
@@ -69,7 +70,8 @@ class CollectInboundData:
 
             manager = WinSoftwareManager(keyword=SCRIPT_TITLE, logger=self.logging)
             manager.get_all_titles()
-            manager.open_software(full_screen=True)
+            full_screen = SCRIPT_TITLE == "NutraMate AI"
+            manager.open_software(full_screen=full_screen)
 
             # Step 3: Send documents to AWS and move correct documents into work folder
             self.logging.info("Step 3: Creating work item.")
@@ -123,7 +125,7 @@ class CollectInboundData:
             step_status = True
             return step_status, ""
 
-        self.ui_action.sleep(2)
+        self.ui_action.sleep(1)
 
         return step_status, step_message
 
@@ -286,41 +288,79 @@ class CollectInboundData:
 
             if len(medicines):
                 document_full_name = os.path.split(document_path)[-1]
-                # document_name = document_full_name.split(".")[0]
-                document_folder = os.path.join(work_id_path, document_full_name)
-                os.makedirs(document_folder, exist_ok=True)
 
-                sample_path = os.path.join(document_folder, document_full_name)
-                extracted_path = os.path.join(document_folder, "extraction.json")
-                prescription_path = os.path.join(document_folder, "prescription.json")
-                pdf_path = os.path.join(document_folder, "sample.pdf")
+                if self.unsecured:
+                    document_folder = os.path.join(work_id_path, document_full_name)
+                    os.makedirs(document_folder, exist_ok=True)
 
-                # move original sample
-                shutil.copy(document_path, sample_path)
+                    sample_path = os.path.join(document_folder, document_full_name)
+                    extracted_path = os.path.join(document_folder, "extraction.json")
+                    prescription_path = os.path.join(document_folder, "prescription.json")
+                    pdf_path = os.path.join(document_folder, "sample.pdf")
 
-                # save pdf version of sample from extraction
-                if "PDF" in extracted_data.keys():
-                    pdf_base64 = extracted_data.get("PDF", "").strip()
-                    if len(pdf_base64):
-                        pdf_data = base64.b64decode(pdf_base64)
+                    # move original sample
+                    shutil.copy(document_path, sample_path)
 
-                        with open(pdf_path, 'wb') as pdf_file:
-                            pdf_file.write(pdf_data)
+                    # save pdf version of sample from extraction
+                    if "PDF" in extracted_data.keys():
+                        pdf_base64 = extracted_data.get("PDF", "").strip()
+                        if len(pdf_base64):
+                            pdf_data = base64.b64decode(pdf_base64)
 
-                    extracted_data.pop("PDF", None)
+                            with open(pdf_path, 'wb') as pdf_file:
+                                pdf_file.write(pdf_data)
 
-                # save extracted data in json format
-                with open(extracted_path, "w") as fd:
-                    json.dump(extracted_data, fd, indent=4)
+                        extracted_data.pop("PDF", None)
 
-                # save extracted data in json format as prescription data
-                with open(prescription_path, "w") as fd:
-                    json.dump(extracted_data, fd, indent=4)
+                    # save extracted data in json format
+                    with open(extracted_path, "w") as fd:
+                        json.dump(extracted_data, fd, indent=4)
+
+                    # save extracted data in json format as prescription data
+                    with open(prescription_path, "w") as fd:
+                        json.dump(extracted_data, fd, indent=4)
+
+                else:
+                    document_full_name += ".enc"
+                    document_folder = os.path.join(work_id_path, document_full_name)
+                    os.makedirs(document_folder, exist_ok=True)
+
+                    sample_path = os.path.join(document_folder, document_full_name)
+                    extracted_path = os.path.join(document_folder, "extraction.json.enc")
+                    prescription_path = os.path.join(document_folder, "prescription.json.enc")
+                    pdf_enc_path = os.path.join(document_folder, "sample.pdf.enc")
+
+                    with ExitStack() as stack:
+                        # 1️⃣ handle original sample PDF → encrypt → store as .enc
+                        tmp_fd, tmp_sample = tempfile.mkstemp(suffix=".pdf")
+                        stack.callback(os.unlink, tmp_sample)
+                        with os.fdopen(tmp_fd, "wb") as tmp_out, open(document_path, "rb") as src:
+                            shutil.copyfileobj(src, tmp_out)
+                        self._encrypt_temp_and_save(tmp_sample, sample_path, document_full_name, "application/pdf")
+
+                        # 2️⃣ pull PDF inside JSON extraction and encrypt (if present)
+                        pdf_base64 = extracted_data.pop("PDF", "").strip()
+                        if pdf_base64:
+                            tmp_fd, tmp_pdf = tempfile.mkstemp(suffix=".pdf")
+                            stack.callback(os.unlink, tmp_pdf)
+                            with os.fdopen(tmp_fd, "wb") as tmp_pdf_f:
+                                tmp_pdf_f.write(base64.b64decode(pdf_base64))
+                            self._encrypt_temp_and_save(tmp_pdf, pdf_enc_path, "sample.pdf", "application/pdf")
+
+                        # 3️⃣ save extracted_data & prescription JSONs → encrypt
+                        tmp_fd, tmp_json = tempfile.mkstemp(suffix=".json")
+                        stack.callback(os.unlink, tmp_json)
+                        with os.fdopen(tmp_fd, "w", encoding="utf-8") as tmp_json_f:
+                            json.dump(extracted_data, tmp_json_f, indent=4, ensure_ascii=False)
+
+                        self._encrypt_temp_and_save(tmp_json, extracted_path, "extraction.json", "application/json")
+                        shutil.copyfile(extracted_path, prescription_path)  # ciphertext identical
 
                 pres_documents.append(sample_path)
                 self.logging.info(f"Inbound Document #{doc_ix} moved to work item.")
             else:
                 self.logging.info(f"Inbound Document #{doc_ix} is not valid prescription.")
+
             doc_ix += 1
             os.remove(document_path)
 
@@ -394,7 +434,7 @@ class CollectInboundData:
         return current_screen
 
     def _on_which_screen(self) -> bool:
-        self.ui_action.sleep(0.5)
+        self.ui_action.sleep(1)
         rt_params = {}
 
         screenshot = self.ui_action.screenshot()
@@ -405,15 +445,6 @@ class CollectInboundData:
         return screen_name
 
     def _return_response(self, message: str | Exception, return_type: str = "error", alt_key=True) -> dict:
-
-        log_function = getattr(self.logging, return_type, None)
-        log_function(message)
-        self.logging.save_log()
-
-        if alt_key:
-            manager = WinSoftwareManager(keyword=SCRIPT_TITLE, logger=self.logging)
-            manager.get_all_titles()
-            manager.open_software(full_screen=True)
 
         error_details = {}
         if return_type == "error" and not isinstance(message, str):
@@ -427,14 +458,27 @@ class CollectInboundData:
                 "traceback": tb
             }
 
+            self.logging.error(error_details)
+
+        log_function = getattr(self.logging, return_type, None)
+        log_function(message)
+        self.logging.save_log()
+
+        if alt_key:
+            manager = WinSoftwareManager(keyword=SCRIPT_TITLE, logger=self.logging)
+            manager.get_all_titles()
+            full_screen = SCRIPT_TITLE == "NutraMate AI"
+            manager.open_software(full_screen=full_screen)
+
         self._delete_inbound_documents()
+
         response = {
             return_type: message,
             "error_details": error_details
         }
 
         if return_type == "error":
-            print(f"error: Unable to collect inbound documents - either list is empty or kroll not on starting screen. "
+            print(f"error: Unable to collect inbound documents - either list is empty or kroll not on starting screen."
                   f"Please Check!")
             sys.exit(1)
 

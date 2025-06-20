@@ -40,7 +40,7 @@ def upload_prescription(prescription_folder, start_over=True):
     return process_instance.execute()
 
 
-def collect_inbound_data(inbound_storage=None, work_storage=None):
+def collect_inbound_data(inbound_storage=None, work_storage=None, unsecured=False):
     """
     Collect inbound data from storage locations.
 
@@ -68,7 +68,7 @@ def collect_inbound_data(inbound_storage=None, work_storage=None):
         work_storage.mkdir(parents=True, exist_ok=True)
         print(f"Created work storage directory: {work_storage}")
 
-    inbound = CollectInboundData(str(inbound_storage), str(work_storage))
+    inbound = CollectInboundData(str(inbound_storage), str(work_storage), unsecured)
     return inbound.execute()
 
 
@@ -162,6 +162,12 @@ Examples:
         '--work',
         help='Path to work storage directory'
     )
+    batch_parser.add_argument(
+        '--no-secure',
+        action='store_true',
+        dest='unsecured',
+        help='Use unsecured processing (default is secured)'
+    )
 
     args = parser.parse_args()
 
@@ -180,7 +186,8 @@ Examples:
             process_prescription_batch(args.folder, start_over)
 
         elif args.action == 'collect':
-            result = collect_inbound_data(args.inbound, args.work)
+            unsecured = args.unsecured
+            result = collect_inbound_data(args.inbound, args.work, unsecured)
             print(f"Collection result: {result}")
 
     except Exception as e:

@@ -26,30 +26,40 @@ class Logger:
         • Ciphertext is saved to self.log_path
         • Temp file is deleted automatically
         """
-        with ExitStack() as stack:
-            # 1️⃣  Create temp file and dump plaintext log lines
-            tmp_fd, tmp_log_path = tempfile.mkstemp(suffix=".log")
-            stack.callback(os.unlink, tmp_log_path)  # ensure deletion
 
-            with os.fdopen(tmp_fd, "w", encoding="utf-8") as tmp_log:
+        log_path = os.path.split(self.log_path)[0]
+        if log_path.s.endswith(".enc"):
+
+            with ExitStack() as stack:
+                # 1️⃣  Create temp file and dump plaintext log lines
+                tmp_fd, tmp_log_path = tempfile.mkstemp(suffix=".log")
+                stack.callback(os.unlink, tmp_log_path)  # ensure deletion
+
+                with os.fdopen(tmp_fd, "w", encoding="utf-8") as tmp_log:
+                    for entry in self.log_entries:
+                        tmp_log.write(entry + "\n")
+
+                # 2️⃣  Encrypt via REST API (streaming both ways)
+                with open(tmp_log_path, "rb") as plain_file, requests.post(
+                        ENCRYPT_ENDPOINT,
+                        files={"file": ("logs.log", plain_file, "text/plain")},
+                        stream=True,
+                        timeout=60,
+                ) as resp:
+                    resp.raise_for_status()
+
+                    # 3️⃣  Save ciphertext to the target path
+                    self.log_path += ".enc"
+                    final_path = Path(f"{self.log_path}").expanduser()
+                    final_path.parent.mkdir(parents=True, exist_ok=True)
+                    with open(final_path, "wb") as cipher_out:
+                        for chunk in resp.iter_content(chunk_size=8192):
+                            cipher_out.write(chunk)
+
+        else:
+            with open(self.log_path, "w", encoding="utf-8") as log_file:
                 for entry in self.log_entries:
-                    tmp_log.write(entry + "\n")
-
-            # 2️⃣  Encrypt via REST API (streaming both ways)
-            with open(tmp_log_path, "rb") as plain_file, requests.post(
-                    ENCRYPT_ENDPOINT,
-                    files={"file": ("logs.log", plain_file, "text/plain")},
-                    stream=True,
-                    timeout=60,
-            ) as resp:
-                resp.raise_for_status()
-
-                # 3️⃣  Save ciphertext to the target path
-                final_path = Path(f"{self.log_path}.enc").expanduser()
-                final_path.parent.mkdir(parents=True, exist_ok=True)
-                with open(final_path, "wb") as cipher_out:
-                    for chunk in resp.iter_content(chunk_size=8192):
-                        cipher_out.write(chunk)
+                    log_file.write(entry + "\n")
 
         # 4️⃣  Report success
         self.info(f"Encrypted logs saved to {self.log_path}")

@@ -57,7 +57,7 @@ class KrollUploadPrescription:
         self.patient_age = 20
 
         self.qty_pos = []
-        self.default_retry = 5
+        self.default_retry = 7
 
     def execute(self) -> dict:
         try:
@@ -788,36 +788,24 @@ class KrollUploadPrescription:
 
         self.ui_action.ctrl_hotkey("a")
         self.ui_action.action("enter")
+        self.ui_action.action("enter")
+        self.ui_action.alt_hotkey("g")
 
-        search_for = ["no records found"]
-        search_result = self._find_words_positions(search_for)
+        current_screen = self._get_current_screen(looking_for=["alt_drug_profile"])
+        if current_screen == "alt_drug_profile":
 
-        record_available = True
-        for word in search_result:
-            if word["word"] in search_for and len(word["positions"]):
-                text = word["positions"][0]["pos_details"]["text"]
-                if "no" in text:
-                    record_available = False
+            table_of = "generic_equivalent"
+            search_record = {}
 
-        if record_available:
-            self.ui_action.action("enter")
-            self.ui_action.alt_hotkey("g")
+            record_pos, step_message = self._extract_table_data(table_of, search_record)
 
-            current_screen = self._get_current_screen(looking_for=["alt_drug_profile"])
-            if current_screen == "alt_drug_profile":
+            if len(record_pos):
+                px, py = record_pos
+                self.ui_action.click_at(px, py)
+                self.ui_action.action("enter")
 
-                table_of = "generic_equivalent"
-                search_record = {}
-
-                record_pos, step_message = self._extract_table_data(table_of, search_record)
-
-                if len(record_pos):
-                    px, py = record_pos
-                    self.ui_action.click_at(px, py)
-                    self.ui_action.action("enter")
-
-                    step_status = True
-                    return step_status, ""
+                step_status = True
+                return step_status, ""
 
         return step_status, step_message
 
@@ -1114,16 +1102,6 @@ class KrollUploadPrescription:
 
     def _return_response(self, message: str | Exception, return_type: str = "error") -> dict:
 
-        log_function = getattr(self.logging, return_type, None)
-        log_function(message)
-        self._save_flow_to_config()
-        self.logging.save_log()
-
-        manager = WinSoftwareManager(keyword=SCRIPT_TITLE, logger=self.logging)
-        manager.get_all_titles()
-        full_screen = SCRIPT_TITLE == "NutraMate AI"
-        manager.open_software(full_screen=full_screen)
-
         error_details = {}
         if return_type == "error" and not isinstance(message, str):
             tb = traceback.format_exc()
@@ -1137,6 +1115,16 @@ class KrollUploadPrescription:
             }
 
             self.logging.error(error_details)
+
+        log_function = getattr(self.logging, return_type, None)
+        log_function(message)
+        self._save_flow_to_config()
+        self.logging.save_log()
+
+        manager = WinSoftwareManager(keyword=SCRIPT_TITLE, logger=self.logging)
+        manager.get_all_titles()
+        full_screen = SCRIPT_TITLE == "NutraMate AI"
+        manager.open_software(full_screen=full_screen)
 
         response = {
             return_type: message,
