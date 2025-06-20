@@ -28,7 +28,7 @@ class Logger:
         """
 
         log_path = os.path.split(self.log_path)[0]
-        if log_path.s.endswith(".enc"):
+        if log_path.endswith(".enc"):
 
             with ExitStack() as stack:
                 # 1️⃣  Create temp file and dump plaintext log lines
@@ -56,13 +56,15 @@ class Logger:
                         for chunk in resp.iter_content(chunk_size=8192):
                             cipher_out.write(chunk)
 
+            # 4️⃣  Report success
+            self.info(f"Encrypted logs saved to {self.log_path}")
+
         else:
             with open(self.log_path, "w", encoding="utf-8") as log_file:
                 for entry in self.log_entries:
                     log_file.write(entry + "\n")
 
-        # 4️⃣  Report success
-        self.info(f"Encrypted logs saved to {self.log_path}")
+            self.info(f"Logs saved to {self.log_path}")
 
     def info(self, message):
         entry = self._format_message("INFO", message)

@@ -42,7 +42,7 @@ def run_uploader(exe_path: str | Path,
         Seconds to wait before raising `subprocess.TimeoutExpired`.
     """
     # cmd = ["python", str(exe_path), "upload", "--folder", str(folder_path)]
-    cmd = ["python", str(exe_path), "collect"]
+    cmd = ["python", str(exe_path), "collect", "--no-secure"]
     print(f"\n▶ Running: {' '.join(cmd)}\n")
 
     cp = subprocess.run(

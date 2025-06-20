@@ -478,8 +478,7 @@ class CollectInboundData:
         }
 
         if return_type == "error":
-            print(f"error: Unable to collect inbound documents - either list is empty or kroll not on starting screen."
-                  f"Please Check!")
+            print(f"error: Unable to collect inbound documents! Error: {message}")
             sys.exit(1)
 
         return response

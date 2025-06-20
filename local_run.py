@@ -47,6 +47,7 @@ def collect_inbound_data(inbound_storage=None, work_storage=None, unsecured=Fals
     Args:
         inbound_storage (str): Path to inbound storage directory
         work_storage (str): Path to work storage directory
+        unsecured (bool):
 
     Returns:
         Result from the data collection process
@@ -162,7 +163,7 @@ Examples:
         '--work',
         help='Path to work storage directory'
     )
-    batch_parser.add_argument(
+    collect_parser.add_argument(
         '--no-secure',
         action='store_true',
         dest='unsecured',
