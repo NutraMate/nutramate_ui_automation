@@ -9,6 +9,7 @@ Adjust the three VARIABLES in the __main__ section as needed:
     WORKING_DIR  – where the child process should be started (optional)
 """
 import os
+import sys
 import subprocess
 from pathlib import Path
 from typing import List, Tuple
@@ -41,8 +42,8 @@ def run_uploader(exe_path: str | Path,
     timeout : float | None
         Seconds to wait before raising `subprocess.TimeoutExpired`.
     """
-    # cmd = ["python", str(exe_path), "upload", "--folder", str(folder_path)]
-    cmd = ["python", str(exe_path), "collect", "--no-secure"]
+    # cmd = [sys.executable, str(exe_path), "upload", "--folder", str(folder_path)]
+    cmd = [sys.executable, str(exe_path), "collect"]
     print(f"\n▶ Running: {' '.join(cmd)}\n")
 
     cp = subprocess.run(
@@ -64,7 +65,7 @@ if __name__ == "__main__":
     # ──── USER-SUPPLIED SETTINGS ───────────────────────────────────────────
     EXE_PATH = r"local_run.py"
 
-    FOLDER_PATH = r"C:\Users\kroll.KFP\AppData\Roaming\NedAI\NutramateUIAgent\storage\WID\sample3.jpg"
+    FOLDER_PATH = r"C:\Users\kroll\AppData\Roaming\NedAI\NutramateUIAgent\storage\Temp\BM.tiff.enc"
 
     # FOLDER_PATH = r"C:\Users\parag\AppData\Roaming\NedAI\NutramateUIAgent\storage\WID\1.jpg.enc"
     WORKING_DIR = None  # e.g. r"C:\Program Files\NedAI" or leave as None

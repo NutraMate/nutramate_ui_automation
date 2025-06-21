@@ -24,10 +24,10 @@ SAMPLE_ENC_PATH = os.path.join(SAMPLE_LOC, f"{SAMPLE_NAME}.enc")
 
 # Decrypt
 st_time = time.time()
-with open(r"I:\NutraMateAI\UIAutomation\logs.log.enc", "rb") as f:
+with open(r"I:\NutraMateAI\UIAutomation\WorkItem_2025-06-21_05-36\Oaesv.pdf.enc\Oaesv.pdf.enc", "rb") as f:
     resp = requests.post(API_BASE + "decrypt/", files={"file": f})
     resp.raise_for_status()
-    with open("logs.log", "wb") as out:
+    with open("Oaesv.pdf", "wb") as out:
         out.write(resp.content)
         print("Decrypted File:", SAMPLE_PATH)
 print(f"Decryption Time: {time.time() - st_time}")

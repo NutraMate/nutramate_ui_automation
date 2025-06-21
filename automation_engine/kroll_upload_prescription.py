@@ -461,88 +461,83 @@ class KrollUploadPrescription:
 
         self.ui_action.click_at(px, py)
 
-        current_screen = self._get_current_screen(looking_for=["upload_prescription"])
-        if current_screen == "upload_prescription":
+        current_screen = self._get_current_screen(looking_for=["upload_prescription", "select_prescription"])
+        if current_screen in ["upload_prescription", "select_prescription"]:
 
-            for _ in range(10):
-                self.ui_action.ctrl_hotkey("l")
-                self.ui_action.sleep(1)
+            select_prescription_screen = True if current_screen == "select_prescription" else False
 
-                search_for = ["from other file"]
-                look_in_grids = [1]
-                search_result = self._find_words_positions(search_for)
+            if not select_prescription_screen:
+                for _ in range(10):
+                    self.ui_action.ctrl_hotkey("l")
+                    self.ui_action.sleep(1)
 
-                button_status = False
-                for word in search_result:
-                    if word["word"] in search_for and len(word["positions"]):
-                        button_status = True
-                        break
+                    search_for = ["from other file"]
+                    look_in_grids = [1]
+                    search_result = self._find_words_positions(search_for, look_in_grids)
 
-                if not button_status:
-                    self._handle_pop_ups(search_for=["cancel", "ok"], look_in_grids=[3, 4], timeout=15)
-                    continue
-                else:
-                    self.ui_action.action("o")
-
-                    open_win_status = False
-                    for _ in range(5):
-                        if open_win_status:
+                    button_status = False
+                    for word in search_result:
+                        if word["word"] in search_for and len(word["positions"]):
+                            button_status = True
                             break
 
-                        search_for = ["open"]
-                        look_in_grids = [look_in_grids]
-                        search_result = self._find_words_positions(search_for, look_in_grids)
+                    if not button_status:
+                        self._handle_pop_ups(search_for=["cancel", "ok"], look_in_grids=[3, 4], timeout=15)
+                        continue
+                    else:
+                        self.ui_action.action("o")
+
+                        current_screen = self._get_current_screen(looking_for=["select_prescription"])
+                        if current_screen:
+                            select_prescription_screen = True
+
+                        break
+
+            if select_prescription_screen:
+                prescription_added = self._write_prescription_path()
+
+                if prescription_added:
+                    rx_count_flag = False
+                    for _ in range(self.default_retry):
+                        if rx_count_flag:
+                            break
+
+                        search_for = ["# of rxs on page"]
+                        self.ui_action.sleep(1)
+                        search_result = self._find_words_positions(search_for, right_node=1)
 
                         for word in search_result:
                             if word["word"] in search_for and len(word["positions"]):
-                                open_win_status = True
-                                break
+                                first_word = word["positions"][0]
+                                first_value = first_word["pos_details"]
+                                value_text = first_value["text"]
 
-                    if open_win_status:
-                        prescription_added = self._write_prescription_path()
+                                if "right_node" in first_word.keys():
+                                    if len(first_word["right_node"]["position"]):
+                                        value_text += f" {first_word["right_node"]["text"]}"
 
-                        if prescription_added:
-                            rx_count_flag = False
-                            for _ in range(self.default_retry):
-                                if rx_count_flag:
-                                    break
+                                self.logging.info(f"Updating # of Rx: {value_text} --- {rx_count}")
+                                if rx_count not in value_text:
 
-                                search_for = ["# of rxs on page"]
-                                self.ui_action.sleep(1)
-                                search_result = self._find_words_positions(search_for, right_node=1)
+                                    _, py = word["positions"][0]["pos_details"]["position"]
+                                    px = word["positions"][0]["pos_details"]["coordinate"][2]
+                                    px += self.kr_x
+                                    py += self.kr_y
 
-                                for word in search_result:
-                                    if word["word"] in search_for and len(word["positions"]):
-                                        first_word = word["positions"][0]
-                                        first_value = first_word["pos_details"]
-                                        value_text = first_value["text"]
+                                    self.ui_action.click_at(px, py)
+                                    self.ui_action.ctrl_hotkey("a")
+                                    self.ui_action.write_text(text=f"{rx_count}")
+                                    self.ui_action.shift_hotkey("tab")
+                                else:
+                                    rx_count_flag = True
 
-                                        if "right_node" in first_word.keys():
-                                            if len(first_word["right_node"]["position"]):
-                                                value_text += f" {first_word["right_node"]["text"]}"
+                    if not rx_count_flag:
+                        return step_status, "Unable to update rx count on page, please contact with support."
 
-                                        self.logging.info(f"Updating # of Rx: {value_text} --- {rx_count}")
-                                        if rx_count not in value_text:
+                    self.ui_action.ctrl_hotkey("s")
+                    step_status = True
 
-                                            _, py = word["positions"][0]["pos_details"]["position"]
-                                            px = word["positions"][0]["pos_details"]["coordinate"][2]
-                                            px += self.kr_x
-                                            py += self.kr_y
-
-                                            self.ui_action.click_at(px, py)
-                                            self.ui_action.ctrl_hotkey("a")
-                                            self.ui_action.write_text(text=f"{rx_count}")
-                                            self.ui_action.shift_hotkey("tab")
-                                        else:
-                                            rx_count_flag = True
-
-                            if not rx_count_flag:
-                                return step_status, "Unable to update rx count on page, please contact with support."
-
-                            self.ui_action.ctrl_hotkey("s")
-                            step_status = True
-
-                            return step_status, ""
+                    return step_status, ""
 
         return step_status, "Not able to upload prescription file, please contact with support."
 
