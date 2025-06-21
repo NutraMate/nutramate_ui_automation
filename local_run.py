@@ -189,7 +189,7 @@ Examples:
         elif args.action == 'collect':
             unsecured = args.unsecured
             result = collect_inbound_data(args.inbound, args.work, unsecured)
-            print(f"Collection result: {result}")
+            print(f"{result['info']}")
 
     except Exception as e:
         print(f"Error: {e}")
