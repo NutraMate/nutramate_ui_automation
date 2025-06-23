@@ -42,8 +42,8 @@ def run_uploader(exe_path: str | Path,
     timeout : float | None
         Seconds to wait before raising `subprocess.TimeoutExpired`.
     """
-    # cmd = [sys.executable, str(exe_path), "upload", "--folder", str(folder_path)]
-    cmd = [sys.executable, str(exe_path), "collect"]
+    cmd = [sys.executable, str(exe_path), "upload", "--folder", str(folder_path)]
+    # cmd = [sys.executable, str(exe_path), "collect"]
     print(f"\n▶ Running: {' '.join(cmd)}\n")
 
     cp = subprocess.run(
@@ -65,17 +65,20 @@ if __name__ == "__main__":
     # ──── USER-SUPPLIED SETTINGS ───────────────────────────────────────────
     EXE_PATH = r"local_run.py"
 
-    FOLDER_PATH = r"C:\Users\kroll\AppData\Roaming\NedAI\NutramateUIAgent\storage\Temp\BM.tiff.enc"
+    FOLDER_PATH = r"C:\Users\Rx\AppData\Roaming\NedAI\NutramateUIAgent\storage\WorkItem_2025-06-21_10-28\Uqnwv.pdf.enc"
 
     # FOLDER_PATH = r"C:\Users\parag\AppData\Roaming\NedAI\NutramateUIAgent\storage\WID\1.jpg.enc"
     WORKING_DIR = None  # e.g. r"C:\Program Files\NedAI" or leave as None
     # ────────────────────────────────────────────────────────────────────────
 
-    exit_code, log_lines = run_uploader(EXE_PATH, FOLDER_PATH, WORKING_DIR)
-    last_message = log_lines[-1]
-    print(f"\n▶ Process finished with exit code {exit_code}")
-    print("Last Log Line:", log_lines[-1])
+    for loop in range(15):
+        exit_code, log_lines = run_uploader(EXE_PATH, FOLDER_PATH, WORKING_DIR)
+        last_message = log_lines[-1]
+        print(f"\n▶ Process finished with exit code {exit_code}")
+        print("Last Log Line:", log_lines[-1])
+        print("Loop:", loop+1)
 
-    if exit_code == 1:
-        e = str(last_message).split(":")[-1].strip()
-        print(f"raise KrollError({e})")
+        if exit_code == 1:
+            e = str(last_message).split(":")[-1].strip()
+            print(f"raise KrollError({e})")
+            exit()

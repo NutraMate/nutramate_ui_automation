@@ -117,12 +117,12 @@ class KrollUploadPrescription:
 
             # Step 5: Iterate over drugs and update drug data
             def get_current_rx():
-                search_for_ = ["rx is #"]
+                search_for_ = ["rx is"]
                 result = self._find_words_positions(search_for_, right_node=1)
 
                 value_text = ""
                 for r_word in result:
-                    if r_word["word"] == "rx is #" and len(r_word["positions"]):
+                    if r_word["word"] == "rx is" and len(r_word["positions"]):
                         first_word = r_word["positions"][0]
                         first_value = first_word["pos_details"]
                         value_text = first_value["text"]
@@ -635,8 +635,9 @@ class KrollUploadPrescription:
             return sub_step_status, sub_step_message
 
         # update rx usage
-        self._rx_usage_update(rx_data, pack_size)
-        self.ui_action.sleep(1)
+        sub_step_status, sub_step_message = self._rx_usage_update(rx_data, pack_size)
+        if not sub_step_status:
+            return sub_step_status, sub_step_message
 
         # save rx
         self.ui_action.ctrl_hotkey("d")
@@ -875,7 +876,9 @@ class KrollUploadPrescription:
 
         return step_status, "something went wrong, please contact support", rx_existed
 
-    def _rx_usage_update(self, rx_data: dict, pack_size: int) -> None:
+    def _rx_usage_update(self, rx_data: dict, pack_size: int) -> tuple[bool, str]:
+        step_status = False
+        step_message = ""
 
         if rx_data["Disp_In_Pack_Size"] and pack_size:
             new_disp_qty = float(rx_data["Quantity"]) / float(pack_size)
@@ -897,8 +900,12 @@ class KrollUploadPrescription:
         self.ui_action.ctrl_hotkey("d")
         self.ui_action.action("tab")
         self.ui_action.ctrl_hotkey("a")
-        self.ui_action.write_text(text=sig)
-        self.ui_action.action("tab")
+        self.ui_action.write_text(text=sig, interval=0.03)
+        # self.ui_action.action("tab")
+
+        current_screen = self._get_current_screen(looking_for=["drop_off"])
+        if current_screen != "drop_off":
+            return step_status, "after sig something went wrong"
 
         if self.patient_nursing:
             qty = "28"
@@ -939,6 +946,10 @@ class KrollUploadPrescription:
         self.ui_action.action("tab")
         for char in rx_status:
             self.ui_action.action(char)
+
+        step_status = True
+
+        return step_status, step_message
 
     def _capture_qty_pos(self):
 

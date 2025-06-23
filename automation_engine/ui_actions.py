@@ -29,9 +29,13 @@ class UIAction:
 
         return screenshot
 
-    def write_text(self, text="", action=None) -> None:
+    def write_text(self, text="", action=None, interval=None) -> None:
         self.logger.info(f"Writing Text: {text}")
-        pyautogui.write(text, interval=0.03)
+        if interval:
+            pyautogui.write(text, interval=interval)
+        else:
+            pyautogui.write(text)
+
         if action:
             pyautogui.press(action)
 

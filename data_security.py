@@ -12,22 +12,22 @@ SAMPLE_ENC_PATH = os.path.join(SAMPLE_LOC, f"{SAMPLE_NAME}.enc")
 
 
 # Encrypt
-# st_time = time.time()
-# with open(SAMPLE_PATH, "rb") as f:
-#     resp = requests.post(API_BASE + "encrypt/", files={"file": f})
-#     resp.raise_for_status()
-#     with open(SAMPLE_ENC_PATH, "wb") as out:
-#         out.write(resp.content)
-#         print("Encrypted File:", SAMPLE_ENC_PATH)
-# print(f"Encryption Time: {time.time() - st_time}")
+st_time = time.time()
+with open("prescription.json", "rb") as f:
+    resp = requests.post(API_BASE + "encrypt/", files={"file": f})
+    resp.raise_for_status()
+    with open("prescription.json.enc", "wb") as out:
+        out.write(resp.content)
+        print("Encrypted File:", SAMPLE_ENC_PATH)
+print(f"Encryption Time: {time.time() - st_time}")
 
 
 # Decrypt
-st_time = time.time()
-with open(r"I:\NutraMateAI\UIAutomation\WorkItem_2025-06-21_05-36\Oaesv.pdf.enc\Oaesv.pdf.enc", "rb") as f:
-    resp = requests.post(API_BASE + "decrypt/", files={"file": f})
-    resp.raise_for_status()
-    with open("Oaesv.pdf", "wb") as out:
-        out.write(resp.content)
-        print("Decrypted File:", SAMPLE_PATH)
-print(f"Decryption Time: {time.time() - st_time}")
+# st_time = time.time()
+# with open(r"I:\NutraMateAI\UIAutomation\prescription.json.enc", "rb") as f:
+#     resp = requests.post(API_BASE + "decrypt/", files={"file": f})
+#     resp.raise_for_status()
+#     with open("prescription.json", "wb") as out:
+#         out.write(resp.content)
+#         print("Decrypted File:", SAMPLE_PATH)
+# print(f"Decryption Time: {time.time() - st_time}")
