@@ -1,0 +1,34 @@
+doc_status: false
+process_last_step: ""
+step_1:
+  action: "_step1__open_kroll_window"
+  required: true
+  message: "Opened kroll window, and initated start"
+  description: "Check if Kroll window has opened"
+step_2:
+  action: "_step2__open_patient_profile"
+  required: true
+  status: false
+  message: "Selected patient"
+  description: "Select patient either using PHN or patient details and collect patient details"
+step_3:
+  action: "_step3__select_doctor"
+  required: true
+  status: false
+  message: "Selected doctor"
+  description: "Select doctor"
+step_4:
+  action: "_step4__upload_prescription"
+  required: true
+  status: false
+  message: "Uploaded prescription file"
+  description: "Upload prescription file"
+step_5:
+  drug_1:
+    index: 0
+    action: "_step5__select_rx"
+    required: true
+    status: false
+    retry: 5
+    message: "Selected Rx"
+    description: "Select Rx"

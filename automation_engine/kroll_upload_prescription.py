@@ -26,6 +26,8 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_FLOW_CONFIG = os.path.join(
     BASE_DIR, "configs", "patient_prescription_uploader_flow.yml"
 )
+NON_ALPHA = re.compile(r'[^A-Za-z\s]')
+NUMBER_RE = re.compile(r'\d+\.\d+|\d+|\.\d+')
 
 
 class KrollUploadPrescription:
@@ -40,6 +42,7 @@ class KrollUploadPrescription:
         self.logging = Logger(prescription_logs_file)
         self.logging.info(f"Prescription Folder: {prescription_folder}")
         self.logging.info(f"Logs File: {prescription_logs_file}")
+        self.logging.info(f"Start Over: {start_over}")
 
         self.flow_config_path = prescription_flow_file
         self.automation_flow = self._load_flow_from_config(start_over)
@@ -534,6 +537,11 @@ class KrollUploadPrescription:
                     if not rx_count_flag:
                         return step_status, "Unable to update rx count on page, please contact with support."
 
+                    for _ in range(3):
+                        self.ui_action.shift_hotkey("tab")
+                    self.ui_action.ctrl_hotkey("a")
+                    self.ui_action.action("backspace")
+
                     self.ui_action.ctrl_hotkey("s")
                     step_status = True
 
@@ -650,13 +658,42 @@ class KrollUploadPrescription:
     def _select_rx(self, rx_data: dict) -> tuple[bool, str]:
         step_status = False
         step_message = ""
+        drop_off_screen = False
+        rx_inactive = False
 
-        rx_din = rx_data.get("DIN", "")
-        rx_type = rx_data.get("NameType", "")
-        if rx_din and rx_type == "Brand Name":
-            step_status, step_message, drop_off_screen = self._search_rx(rx_din, rx_data, search_method="din")
+        select_type = rx_data.get("SelectBy").lower()
+
+        if select_type == "brand":
+            rx_din_search = rx_data.get("DIN", "")
+            if rx_din_search:
+                step_status, step_message, drop_off_screen, rx_inactive = self._search_rx(
+                    rx_din_search, rx_data, search_method=select_type
+                )
+
+                if step_status:
+                    self.logging.info(f"Searched RX using DIN - {rx_din_search}")
+
+            if not step_status:
+                rx_brand_name = rx_data.get("BrandName", "")
+                rx_strength = self._first_numeric(rx_data.get("Strength", ""))
+                rx_brand_search = f"{rx_brand_name},{rx_strength}"
+                step_status, step_message, drop_off_screen, rx_inactive = self._search_rx(
+                    rx_brand_search, rx_data, search_method=select_type
+                )
+
+                if step_status:
+                    self.logging.info(f"Searched RX using BrandName - {rx_din_search}")
+
         else:
-            drop_off_screen = True
+            rx_generic_name = self._first_word(rx_data.get("GenericName", ""), full_text=True)
+            rx_strength = self._first_numeric(rx_data.get("Strength", ""))
+            rx_generic_search = f"{rx_generic_name},{rx_strength}"
+            step_status, step_message, drop_off_screen, rx_inactive = self._search_rx(
+                rx_generic_search, rx_data, search_method=select_type
+            )
+
+            if step_status:
+                self.logging.info(f"Searched RX using GenericName - {rx_generic_search}")
 
         if not drop_off_screen:
             drop_off_error = (f"Something went wrong; not on the drop-off screen. Try again. "
@@ -665,41 +702,25 @@ class KrollUploadPrescription:
             return step_status, drop_off_error
 
         if step_status:
-            self.logging.info(f"Searched RX using DIN - {rx_din}")
+            # if rx_inactive and select_type == "generic":
+            step_status, step_message = self._select_alternative_drug(select_type, rx_inactive)
 
-        if not step_status:
-            current_screen = self._get_current_screen(looking_for=["drop_off"], action_cmd="f11", repeat_action=True)
-
-            if current_screen == "drop_off":
-                rx_name = rx_data["Name"]
-                rx_strength_org = rx_data["Strength"]
-                if "/" in rx_strength_org:
-                    rx_strength = rx_strength_org.split("/")[0]
-                elif "-" in rx_strength_org:
-                    rx_strength = rx_strength_org.split("-")[0]
-                else:
-                    rx_strength = rx_strength_org
-
-                rx_strength = re.sub(r"[^\d.]", "", rx_strength)
-                rx_search = f"{rx_name},{rx_strength}" if len(rx_strength) else rx_name
-
-                step_status, step_message, drop_off_screen = self._search_rx(rx_search, rx_data)
-
-                if not drop_off_screen:
-                    drop_off_error = (f"Something went wrong; not on the drop-off screen. Try again. "
-                                      f"If it still occurs, contact support.")
-                    self.logging.error(drop_off_error)
-                    return step_status, drop_off_error
-
-                if step_status:
-                    self.logging.info(f"Searched RX using Name & Strength - {rx_name},{rx_strength} ({rx_search})")
+            if step_status:
+                current_screen = self._get_current_screen(looking_for=["drop_off"])
+                if current_screen == "drop_off":
+                    pass
+            else:
+                self.ui_action.action("esc")
+                self.ui_action.sleep(1)
 
         return step_status, step_message
 
-    def _search_rx(self, search_string: str, rx_data: dict, search_method: str = "name"):
+    def _search_rx(self, search_string: str, rx_data: dict, search_method):
 
         error_message = f"No RX available for '{search_string}', please update right record in form."
         rx_found = False
+        rx_inactive = False
+
         self.ui_action.ctrl_hotkey("d")
         self.ui_action.ctrl_hotkey("a")
         self.ui_action.action("backspace")
@@ -725,42 +746,41 @@ class KrollUploadPrescription:
                         record_available = False
 
             if record_available:
-                rx_name = rx_data.get("Name", "")
-                rx_strength_org = rx_data.get("Strength", "")
-                brand_name = rx_data["BrandName"]
-                rx_form = rx_data["Form"].lower()
+                if search_method == "generic":
+                    rx_name = rx_data.get("Name", "")
+                    rx_strength_org = rx_data.get("Strength", "")
+                    brand_name = rx_data["BrandName"]
+                    rx_form = rx_data["Form"].lower()
 
-                table_of = "drug"
-                search_record = {
-                    "BrandName": brand_name,
-                    "GenericName": rx_name,
-                    "Strength": rx_strength_org,
-                    "Form": rx_form
-                }
+                    table_of = "drug"
+                    search_record = {
+                        "BrandName": brand_name,
+                        "GenericName": rx_name,
+                        "Strength": rx_strength_org,
+                        "Form": rx_form
+                    }
 
-                record_pos, step_message = self._extract_table_data(table_of, search_record)
+                    record_pos, step_message = self._extract_table_data(table_of, search_record)
 
-                if len(record_pos):
-                    px, py = record_pos
-                    self.ui_action.double_click_at(px, py)
-                    self.logging.info(f"Found RX using RX details from search list.")
+                    if len(record_pos):
+                        px, py = record_pos
+                        self.ui_action.double_click_at(px, py)
+                        self.logging.info(f"Found RX using RX details from search list.")
+                        rx_found = True
+
+                else:
+                    self.ui_action.action("enter")
                     rx_found = True
 
-        if not rx_found and search_method == "name":
-            self.logging.info("Searching for alternative drug")
-            al_drug_status, error_message = self._select_alternative_drug()
-            if al_drug_status:
-                rx_found = True
-                self.logging.info(f"Found alternative drug")
             else:
-                if not error_message:
-                    error_message = (f"No RX available for '{search_string}' (not even alternative of it), "
-                                     f"please update right record in form.")
+                self.ui_action.ctrl_hotkey("a")
+                self.ui_action.action("enter")
+                self.ui_action.action("enter")
 
-                self.ui_action.action("esc")
-                self.ui_action.sleep(1)
-                self.ui_action.action("f11")
-                self.logging.info(error_message)
+                current_screen = self._get_current_screen(looking_for=["drug_profile"])
+                if current_screen == "drug_profile":
+                    rx_inactive = True
+                    rx_found = True
 
         drop_off_screen = False
         loop_count = 0
@@ -776,28 +796,125 @@ class KrollUploadPrescription:
             if loop_count == 3:
                 break
 
-        return rx_found, error_message, drop_off_screen
+        return rx_found, error_message, drop_off_screen, rx_inactive
 
-    def _select_alternative_drug(self) -> tuple[bool, str]:
+    def _select_alternative_drug(self, search_method, rx_inactive) -> tuple[bool, str]:
         step_status = False
         step_message = ""
 
-        self.ui_action.ctrl_hotkey("a")
-        self.ui_action.action("enter")
-        self.ui_action.action("enter")
-        self.ui_action.alt_hotkey("g")
+        if search_method == "generic" and rx_inactive:
+            self.ui_action.alt_hotkey("g")
 
-        current_screen = self._get_current_screen(looking_for=["alt_drug_profile"])
-        if current_screen == "alt_drug_profile":
+            current_screen = self._get_current_screen(looking_for=["alt_drug_list"])
+            if current_screen == "alt_drug_list":
 
-            table_of = "generic_equivalent"
-            search_record = {}
+                self.ui_action.top_of_list()
+                self.ui_action.action(['down'] * 7)
 
-            record_pos, step_message = self._extract_table_data(table_of, search_record)
+                num_of_scroll = 0
+                alt_drugs_data = []
 
-            if len(record_pos):
-                px, py = record_pos
-                self.ui_action.click_at(px, py)
+                table_of = "generic_equivalent"
+                search_for = {}
+                rt_params = {}
+
+                last_screenshot = None
+                for _ in range(10):
+
+                    screenshot = self.ui_action.screenshot()
+
+                    if last_screenshot is not None:
+                        last_screenshot_array = np.asarray(last_screenshot)[..., :3]
+                        screenshot_array = np.asarray(screenshot)[..., :3]
+
+                        h = last_screenshot_array.shape[0] // 2
+                        a_lower = last_screenshot_array[h:]
+                        b_lower = screenshot_array[h:]
+
+                        equal_pixels = np.all(a_lower == b_lower, axis=2)
+                        similarity = equal_pixels.mean()
+
+                        self.logging.info(f"Screens Similarity: {similarity}")
+
+                        if similarity >= 0.99:
+                            break
+                        else:
+                            num_of_scroll += 1
+
+                        self.logging.info(f"Scroll #{num_of_scroll}")
+
+                    self.ui_action.action(['down'] * 8)
+
+                    ui_web_agent = UIAnalysis(screenshot, logger=self.logging)
+                    res = ui_web_agent.extract_table_data(table_of, search_for, rt_params)
+
+                    rec_pos = []
+                    rec_on_hand = 0
+                    if "table_data" in res:
+                        table_data = res["table_data"]
+
+                        if "data" in table_data:
+                            data = table_data["data"]
+                            if "search_result" in data:
+                                search_result = data["search_result"]
+                                record = search_result["record"]
+                                coors = search_result["coors"]
+
+                                x_s, y_s = [], []
+                                for key in coors:
+                                    x, y, w, h = coors[key]
+                                    x += self.kr_x
+                                    y += self.kr_y
+                                    x_s.append(x)
+                                    y_mean = np.mean([y, y + h]).astype(int)
+                                    y_s.append(y_mean)
+
+                                rec_pos = [int(np.mean(x_s)), int(np.mean(y_s))]
+                                rec_on_hand = int(record["On Hand"])
+
+                                self.logging.info(f"Found Record: {record}")
+                                self.logging.info(f"Coordinates: {coors}")
+                                self.logging.info(f"Record Pos: {rec_pos}")
+
+                    alt_drugs_data.append({
+                        "scroll_num": num_of_scroll,
+                        "on_hand": rec_on_hand,
+                        "rec_pos": rec_pos
+                    })
+
+                    last_screenshot = copy.copy(screenshot)
+
+                self.ui_action.top_of_list()
+                self.logging.info(f"Num of Time Scrolled: {num_of_scroll}")
+
+                if len(alt_drugs_data):
+                    sorted_alt_drugs = sorted(alt_drugs_data, key=lambda r: r["on_hand"], reverse=True)
+                    self.logging.info(f"Alternative Drug References, {sorted_alt_drugs}")
+
+                    top_on_hand = sorted_alt_drugs[0]
+                    if int(top_on_hand["scroll_num"]):
+                        self.ui_action.action(['down'] * 7)
+
+                    for _ in range(int(top_on_hand["scroll_num"])):
+                        self.ui_action.action(['down'] * 8)
+
+                    self.ui_action.sleep(1)
+                    record_pos = top_on_hand["rec_pos"]
+
+                    if len(record_pos):
+                        px, py = record_pos
+                        self.ui_action.click_at(px, py)
+                        self.ui_action.action("enter")
+
+                        step_status = True
+                        return step_status, ""
+
+        elif search_method == "brand":
+            self.ui_action.alt_hotkey("g")
+
+            current_screen = self._get_current_screen(looking_for=["alt_drug_list"])
+            if current_screen == "alt_drug_list":
+                self.ui_action.bottom_of_list()
                 self.ui_action.action("enter")
 
                 step_status = True
@@ -850,7 +967,8 @@ class KrollUploadPrescription:
             self.ui_action.alt_hotkey("o")
             self.ui_action.action("f")
 
-            rx_search = f"{rx_data["Name"]}"
+            rx_name = f"{rx_data["GenericName"]}" if f"{rx_data["GenericName"]}" else f"{rx_data["BrandName"]}"
+            rx_search = self._first_word(rx_name)
             self.ui_action.write_text(text=rx_search)
 
             for _ in range(2):
@@ -901,7 +1019,6 @@ class KrollUploadPrescription:
         self.ui_action.action("tab")
         self.ui_action.ctrl_hotkey("a")
         self.ui_action.write_text(text=sig, interval=0.03)
-        # self.ui_action.action("tab")
 
         current_screen = self._get_current_screen(looking_for=["drop_off"])
         if current_screen != "drop_off":
@@ -1204,3 +1321,48 @@ class KrollUploadPrescription:
         with open(self.flow_config_path, "w") as yml_file:
             yaml.dump(self.automation_flow, yml_file)
             self.logging.info(f"Configuration updated and saved @ {self.flow_config_path}")
+
+    @staticmethod
+    def _first_word(text: str, full_text: bool = False) -> str:
+        """
+        • Locate the 1st and (if present) 2nd non-alphabetic, non-space character.
+        • If the very first character of the string is non-alpha  … keep the part
+          *after* it (and, when a 2nd is present, stop *before* the 2nd).
+        • Otherwise …                       keep the part *before* the 1st
+          (or between the 1st and 2nd when a 2nd exists).
+        • Finally, split on whitespace and return the first token.
+        """
+        m1 = NON_ALPHA.search(text)
+        if not m1:  # no special chars at all
+            segment = text
+        else:
+            p1 = m1.start()
+            m2 = NON_ALPHA.search(text, p1 + 1)  # look for a 2nd one
+            p2 = m2.start() if m2 else None
+
+            if p1 == 0:  # string starts with a symbol
+                segment = text[p1 + 1: p2] if p2 is not None else text[p1 + 1:]
+            else:  # symbol somewhere inside
+                if p2 is not None:  # two symbols → keep between them
+                    segment = text[p1 + 1: p2]
+                else:  # only one symbol → keep before it
+                    segment = text[:p1]
+
+        # first whitespace-separated token
+        if full_text:
+            return segment.strip()
+        else:
+            return segment.strip().split()[0] if segment.strip() else ''
+
+    @staticmethod
+    def _first_numeric(text: str) -> str:
+        """
+        Return the first numeric value (int or float) exactly as written.
+
+        • The ‘number’ is everything from the first digit / leading dot
+          up to—but *not including*—the first character that is neither
+          a digit nor a dot.
+        • If no number exists, return the empty string ''.
+        """
+        m = NUMBER_RE.search(text)
+        return m.group(0) if m else ''

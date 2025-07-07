@@ -65,13 +65,13 @@ if __name__ == "__main__":
     # ──── USER-SUPPLIED SETTINGS ───────────────────────────────────────────
     EXE_PATH = r"local_run.py"
 
-    FOLDER_PATH = r"C:\Users\Rx\AppData\Roaming\NedAI\NutramateUIAgent\storage\WorkItem_2025-06-21_10-28\Uqnwv.pdf.enc"
+    FOLDER_PATH = r"C:\Users\kroll\AppData\Roaming\NedAI\NutramateUIAgent\storage\WorkItem_03_Jul\page_17.png.enc"
 
     # FOLDER_PATH = r"C:\Users\parag\AppData\Roaming\NedAI\NutramateUIAgent\storage\WID\1.jpg.enc"
     WORKING_DIR = None  # e.g. r"C:\Program Files\NedAI" or leave as None
     # ────────────────────────────────────────────────────────────────────────
 
-    for loop in range(15):
+    for loop in range(1):
         exit_code, log_lines = run_uploader(EXE_PATH, FOLDER_PATH, WORKING_DIR)
         last_message = log_lines[-1]
         print(f"\n▶ Process finished with exit code {exit_code}")
