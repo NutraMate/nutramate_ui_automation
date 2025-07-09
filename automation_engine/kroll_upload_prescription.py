@@ -799,7 +799,7 @@ class KrollUploadPrescription:
         return rx_found, error_message, drop_off_screen, rx_inactive
 
     def _select_alternative_drug(self, search_method, rx_inactive) -> tuple[bool, str]:
-        step_status = False
+        step_status = True
         step_message = ""
 
         if search_method == "generic" and rx_inactive:
