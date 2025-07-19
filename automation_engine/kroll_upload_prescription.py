@@ -10,24 +10,29 @@ import pathlib
 import tempfile
 import requests
 import traceback
+import Levenshtein
 
 import numpy as np
 
 from contextlib import ExitStack
+from typing import Any, Dict, Optional
 
 from .logger import Logger
 from .ui_actions import UIAction
 from .ui_analysis import UIAnalysis
 from .win_software_controller import WinSoftwareManager
 
-from . import SCRIPT_TITLE, DECRYPT_ENDPOINT
+from . import SCRIPT_TITLE, DECRYPT_ENDPOINT, DRUG_SEARCH_ENDPOINT
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_FLOW_CONFIG = os.path.join(
     BASE_DIR, "configs", "patient_prescription_uploader_flow.yml"
 )
+
 NON_ALPHA = re.compile(r'[^A-Za-z\s]')
 NUMBER_RE = re.compile(r'\d+\.\d+|\d+|\.\d+')
+DIGIT_CUT = re.compile(r'\d.*', flags=re.DOTALL)
+LEADING_NON_DIGITS = re.compile(r'^\D*')
 
 
 class KrollUploadPrescription:
@@ -630,20 +635,32 @@ class KrollUploadPrescription:
             self.logging.info(f"Pack Size: {pack_size}")
 
         # select existed rx
-        sub_step_status, sub_step_message, rx_existed = self._select_existed_rx(rx_data)
+        sub_step_status, sub_step_message, existed_rx = self._select_existed_rx(rx_data)
         if not sub_step_status:
             return sub_step_status, sub_step_message
-        self.logging.info(f"RX Existed: {rx_existed}")
-        if rx_existed:
-            self._step3__select_doctor()
+        self.logging.info(f"Existed RX: {existed_rx}")
+        if existed_rx:
+
+            doc_similarity = 0.00
+            if "Doctor" in existed_rx:
+                existed_doctor = existed_rx["Doctor"]
+
+                f_name = self.pr_data["Doctor-Details"]["First-Name"]
+                l_name = self.pr_data["Doctor-Details"]["Last-Name"]
+
+                doc_name = f"{l_name},{f_name}"
+                doc_similarity = self._words_similarity(existed_doctor, doc_name, "Doctor")
+
+            if doc_similarity < 0.50:
+                self._step3__select_doctor()
 
         # select new rx
-        sub_step_status, sub_step_message = self._select_rx(rx_data)
+        sub_step_status, sub_step_message = self._select_rx(rx_data, existed_rx)
         if not sub_step_status:
             return sub_step_status, sub_step_message
 
         # update rx usage
-        sub_step_status, sub_step_message = self._rx_usage_update(rx_data, pack_size)
+        sub_step_status, sub_step_message = self._rx_usage_update(rx_data, pack_size, existed_rx)
         if not sub_step_status:
             return sub_step_status, sub_step_message
 
@@ -655,13 +672,21 @@ class KrollUploadPrescription:
         step_status = True
         return step_status, ""
 
-    def _select_rx(self, rx_data: dict) -> tuple[bool, str]:
+    def _select_rx(self, rx_data: dict, existed_rx: dict = None) -> tuple[bool, str]:
         step_status = False
         step_message = ""
         drop_off_screen = False
         rx_inactive = False
 
-        select_type = rx_data.get("SelectBy").lower()
+        select_type_get = rx_data.get("SelectBy").lower()
+        if "patient" in select_type_get:
+            select_type = "patient"
+        elif "brand" in select_type_get:
+            select_type = "brand"
+        else:
+            select_type = "generic"
+
+        self.logging.info(f"SelectBy Selected `{select_type_get}`, using operation: {select_type}")
 
         if select_type == "brand":
             rx_din_search = rx_data.get("DIN", "")
@@ -685,15 +710,48 @@ class KrollUploadPrescription:
                     self.logging.info(f"Searched RX using BrandName - {rx_din_search}")
 
         else:
-            rx_generic_name = self._first_word(rx_data.get("GenericName", ""), full_text=True)
-            rx_strength = self._first_numeric(rx_data.get("Strength", ""))
-            rx_generic_search = f"{rx_generic_name},{rx_strength}"
-            step_status, step_message, drop_off_screen, rx_inactive = self._search_rx(
-                rx_generic_search, rx_data, search_method=select_type
-            )
+            if select_type == "patient" and existed_rx:
+                rx_strength = rx_data.get("Strength", "")
+                current_rx_strength = self._keep_from_first_digit(existed_rx["BrandName"])
+                strength_similarity = self._words_similarity(current_rx_strength, rx_strength, "Strength")
 
-            if step_status:
-                self.logging.info(f"Searched RX using GenericName - {rx_generic_search}")
+                if strength_similarity > 0.5:   # correct it to less than 0.5
+                    step_status = True
+                    step_message = ""
+                    drop_off_screen = True
+                else:
+                    drug_din = existed_rx["DIN"]
+                    drug_db = self.fetch_drug_record(din=drug_din)
+                    self.logging.info(f"Drug from DB using DIN ({drug_din}): {drug_db}")
+
+                    if drug_db:
+                        new_drug = self.fetch_drug_record(
+                            company=drug_db["Company"], brand=drug_db["Product"], strength=rx_strength
+                        )
+                        self.logging.info(f"New Drug from DB: {new_drug}")
+
+                        if new_drug:
+                            new_din = new_drug["DIN"]
+                            step_status, step_message, drop_off_screen, rx_inactive = self._search_rx(
+                                new_din, rx_data, search_method=select_type
+                            )
+
+                            if step_status:
+                                self.logging.info(f"Searched RX using new DIN - {new_din}")
+
+            if not step_status:
+                select_type = "generic"
+
+            if select_type == "generic":
+                rx_generic_name = self._first_word(rx_data.get("GenericName", ""), full_text=True)
+                rx_strength = self._first_numeric(rx_data.get("Strength", ""))
+                rx_generic_search = f"{rx_generic_name},{rx_strength}"
+                step_status, step_message, drop_off_screen, rx_inactive = self._search_rx(
+                    rx_generic_search, rx_data, search_method=select_type
+                )
+
+                if step_status:
+                    self.logging.info(f"Searched RX using GenericName - {rx_generic_search}")
 
         if not drop_off_screen:
             drop_off_error = (f"Something went wrong; not on the drop-off screen. Try again. "
@@ -702,7 +760,6 @@ class KrollUploadPrescription:
             return step_status, drop_off_error
 
         if step_status:
-            # if rx_inactive and select_type == "generic":
             step_status, step_message = self._select_alternative_drug(select_type, rx_inactive)
 
             if step_status:
@@ -777,10 +834,25 @@ class KrollUploadPrescription:
                 self.ui_action.action("enter")
                 self.ui_action.action("enter")
 
-                current_screen = self._get_current_screen(looking_for=["drug_profile"])
-                if current_screen == "drug_profile":
-                    rx_inactive = True
-                    rx_found = True
+                for _ in range(3):
+                    current_screen = self._get_current_screen(looking_for=["drug_profile", "drug_search_list"])
+                    if current_screen == "drug_profile":
+                        rx_inactive = True
+                        rx_found = True
+                    elif current_screen == "drug_search_list":
+
+                        search_for = ["no records found"]
+                        search_result = self._find_words_positions(search_for)
+
+                        record_available = True
+                        for word in search_result:
+                            if word["word"] in search_for and len(word["positions"]):
+                                text = word["positions"][0]["pos_details"]["text"]
+                                if "no" in text:
+                                    record_available = False
+
+                        if not record_available:
+                            break
 
         drop_off_screen = False
         loop_count = 0
@@ -955,13 +1027,16 @@ class KrollUploadPrescription:
 
         return step_status, "not able to find pack size", pack_size
 
-    def _select_existed_rx(self, rx_data: dict) -> tuple[bool, str, bool]:
+    def _select_existed_rx(self, rx_data: dict) -> tuple[bool, str, dict]:
         step_status = False
-        rx_existed = False
+        step_message = ""
+        current_drug = {}
+
         self.ui_action.action("f3")
 
         current_screen = self._get_current_screen(looking_for=["patient_profile"])
         if current_screen == "patient_profile":
+            self._handle_pop_ups(search_for=["ok"], look_in_grids=[3, 4])
 
             self.ui_action.shift_hotkey("f3")
             self.ui_action.alt_hotkey("o")
@@ -975,41 +1050,57 @@ class KrollUploadPrescription:
                 self.ui_action.action("tab")
             self.ui_action.action("space")
 
-            self.ui_action.action("y")
+            self.ui_action.sleep(2)
 
-            for _ in range(5):
-                self.ui_action.action("c")
+            table_of, search_for, rt_params = "patient_drug", {}, {}
 
-            current_screen = self._get_current_screen(looking_for=["drop_off"], retry=1)
-            if current_screen == "drop_off":
-                rx_existed = True
-                step_status = True
-                return step_status, "", rx_existed
-            else:
-                self.ui_action.action("f11")
-                current_screen = self._get_current_screen(looking_for=["drop_off"])
-                if current_screen == "drop_off":
-                    step_status = True
-                    return step_status, "", rx_existed
+            screenshot = self.ui_action.screenshot()
+            ui_web_agent = UIAnalysis(screenshot, logger=self.logging)
+            res = ui_web_agent.extract_table_data(table_of, search_for, rt_params)
 
-        return step_status, "something went wrong, please contact support", rx_existed
+            if "table_data" in res:
+                table_data = res["table_data"]
+                step_message = table_data["message"]
 
-    def _rx_usage_update(self, rx_data: dict, pack_size: int) -> tuple[bool, str]:
+                if "data" in table_data:
+                    data = table_data["data"]
+                    if "search_result" in data:
+                        search_result = data["search_result"]
+                        current_drug = search_result["record"]
+
+                        self.logging.info(f"Found Record: {current_drug}")
+
+                        ex_generic = self._first_word(self._remove_after_first_digit(current_drug["GenericName"]))
+                        generic_similarity = self._words_similarity(ex_generic, rx_search, "Generic")
+
+                        if generic_similarity < 0.3:
+                            ex_brand = self._first_word(self._remove_after_first_digit(current_drug["BrandName"]))
+                            brand_similarity = self._words_similarity(ex_brand, rx_search, "Brand")
+
+                            if brand_similarity < 0.3:
+                                current_drug = {}
+
+                        self.ui_action.action("y")
+                        for _ in range(5):
+                            self.ui_action.action("c")
+
+        self.logging.info(f"Patient Drug Screen: {step_message}")
+
+        self.ui_action.action("f11")
+        current_screen = self._get_current_screen(looking_for=["drop_off"], retry=1)
+        if current_screen == "drop_off":
+            step_status = True
+            return step_status, step_message, current_drug
+
+        step_message = "something went wrong, please contact support"
+
+        return step_status, step_message, current_drug
+
+    def _rx_usage_update(self, rx_data: dict, pack_size: int, existed_rx: dict) -> tuple[bool, str]:
         step_status = False
         step_message = ""
 
-        if rx_data["Disp_In_Pack_Size"] and pack_size:
-            new_disp_qty = float(rx_data["Quantity"]) / float(pack_size)
-            if new_disp_qty % 1 == 0:
-                new_disp_qty = max(1, int(new_disp_qty))
-            else:
-                new_disp_qty = int(float(new_disp_qty)) + 1
-
-            self.logging.info(f"Old Disp QTY: {rx_data["Quantity"]}")
-            quantity = format(new_disp_qty * float(pack_size), ".2f")
-        else:
-            quantity = rx_data["Quantity"]
-
+        # ---------- 1. Add SIG Instruction in Kroll ----------
         sig = "1T" if not len(rx_data["Sig-Instruction"]) else rx_data["Sig-Instruction"]
         if self.patient_age is not False and self.patient_age <= 14:
             sig = sig.replace("TAKE", "GIVE")
@@ -1024,24 +1115,57 @@ class KrollUploadPrescription:
         if current_screen != "drop_off":
             return step_status, "after sig something went wrong"
 
-        if self.patient_nursing:
-            qty = "28"
-            refills = "0"
-            days = "28"
-            auth_qty = "30"
-        else:
-            qty = str(quantity)
-            refills = str(rx_data["Refills"])
-            days = str(rx_data["Days"])
-            auth_qty = format(float(qty) + float(refills), ".2f")
+        # ---------- 2. Collect Quantity, Refills and Days ----------
+        if rx_data["Disp_In_Pack_Size"] and pack_size:
+            new_disp_qty = float(rx_data["Quantity"]) / float(pack_size)
+            if new_disp_qty % 1 == 0:
+                new_disp_qty = max(1, int(new_disp_qty))
+            else:
+                new_disp_qty = int(float(new_disp_qty)) + 1
 
-        rx_status = rx_data.get("Rx-Status", "fill").lower()
+            self.logging.info(f"Old Disp QTY: {rx_data["Quantity"]}")
+            quantity = format(new_disp_qty * float(pack_size), ".2f")
+        else:
+            quantity = rx_data["Quantity"]
+
+        qty = str(quantity)
+        refills = str(rx_data["Refills"])
+        days = str(rx_data["Days"])
 
         self.logging.info(f"DISP QTY: {qty}")
         self.logging.info(f"Refills: {refills}")
         self.logging.info(f"Days: {days}")
-        self.logging.info(f"AUTH QTY: {auth_qty}")
 
+        # ---------- 2.1. Update Quantity, Refills and Days for Nursing  ----------
+        if self.patient_nursing and not rx_data["Disp_In_Pack_Size"]:
+
+            frequency = rx_data.get("Frequency", 1)
+            if not frequency:
+                frequency = 1
+            self.logging.info(f"[Nursing] Frequency: {frequency}")
+
+            dosage = rx_data.get("Dosage", 1)
+            if not dosage:
+                dosage = 1
+            self.logging.info(f"[Nursing] Dosage: {dosage}")
+
+            if int(qty) >= 28:
+                qty = 28 * (frequency * dosage)
+
+            if int(days) >= 28:
+                days_mod = int(days) // 28
+                refills = days_mod - 1
+
+                days = "28"
+                if existed_rx:
+                    if "Y" in existed_rx["U"].upper():
+                        days = "28"
+
+            self.logging.info(f"[Nursing] DISP QTY: {qty}")
+            self.logging.info(f"[Nursing] Refills: {refills}")
+            self.logging.info(f"[Nursing] Days: {days}")
+
+        # ---------- 2.2. Add Quantity, Refills and Days in Kroll  ----------
         if len(self.qty_pos):
             px, py = self.qty_pos
             self.ui_action.click_at(px, py)
@@ -1058,6 +1182,17 @@ class KrollUploadPrescription:
         self.ui_action.action("tab")
         self.ui_action.ctrl_hotkey("a")
         self.ui_action.write_text(text=days)
+
+        # ---------- 3. Collect Rx-Status and Add in Kroll  ----------
+        rx_status = rx_data.get("Rx-Status", "auto").lower()
+        if rx_status == "auto":
+            rx_status = "fill"
+            if existed_rx:
+                self.logging.info(f"Existed Rx Due: {existed_rx["Due"]}")
+                if float(existed_rx["Due"]) > 0:
+                    rx_status = "unfill"
+
+        self.logging.info(f"Rx Status: {rx_status}")
 
         self.ui_action.action("tab")
         self.ui_action.action("tab")
@@ -1333,6 +1468,7 @@ class KrollUploadPrescription:
         • Finally, split on whitespace and return the first token.
         """
         m1 = NON_ALPHA.search(text)
+
         if not m1:  # no special chars at all
             segment = text
         else:
@@ -1355,6 +1491,44 @@ class KrollUploadPrescription:
             return segment.strip().split()[0] if segment.strip() else ''
 
     @staticmethod
+    def _remove_after_first_digit(text: str, *, strip: bool = True) -> str:
+        """
+        Remove the substring starting at the first numeric character (0-9), inclusive.
+        Examples:
+            "Pantoprazole Sodium40mg" -> "Pantoprazole Sodium"
+            "123ABC" -> ""
+            "NoDigitsHere" -> "NoDigitsHere"
+        """
+        result = DIGIT_CUT.sub('', text)
+        return result.strip() if strip else result
+
+    @staticmethod
+    def _keep_from_first_digit(text: str, *, strip: bool = False, default: str = "") -> str:
+        """
+        Keep the substring starting at the first numeric character (0-9) *inclusive*.
+        Remove everything before it.
+
+        Examples:
+            "Pantoprazole Sodium40mg" -> "40mg"
+            "ABC123DEF"               -> "123DEF"
+            "123ABC"                  -> "123ABC"
+            "NoDigitsHere"            -> ""  (override with default=... if desired)
+
+        Args:
+            text: Input string.
+            strip: Whether to strip() the result (off by default; useful if a space precedes digits you *don't* keep).
+            default: What to return when no digit is found.
+
+        Returns:
+            The kept tail substring, or `default` if no digit exists.
+        """
+        # Substitute leading non-digits with nothing; result starts at first digit (if any).
+        out = LEADING_NON_DIGITS.sub('', text)
+        if out == text and not any(ch.isdigit() for ch in text):  # no digit found
+            return default
+        return out.strip() if strip else out
+
+    @staticmethod
     def _first_numeric(text: str) -> str:
         """
         Return the first numeric value (int or float) exactly as written.
@@ -1366,3 +1540,64 @@ class KrollUploadPrescription:
         """
         m = NUMBER_RE.search(text)
         return m.group(0) if m else ''
+
+    def _words_similarity(self, word1: str, word2: str, operation: str) -> float:
+        word1 = str(word1).lower()
+        word2 = str(word2).lower()
+
+        similarity_score = Levenshtein.ratio(word1.lower(), word2.lower())
+        self.logging.info(f"{operation} Similarity: {similarity_score} ({word1} || {word2})")
+
+        return similarity_score
+
+    def fetch_drug_record(
+            self,
+            din: str = "",
+            company: str = "",
+            brand: str = "",
+            strength: str = "",
+            *,
+            timeout: float = 5.0,
+            raise_on_http_error: bool = False,
+    ) -> Optional[Dict[str, Any]]:
+        """
+        POST to the unified drug search endpoint.
+
+        Params default to "" (empty) per API contract.
+        Returns parsed JSON (dict) on 2xx success; None on error unless raise_on_http_error=True.
+
+        Examples:
+            fetch_drug_record(din="02244062")
+            fetch_drug_record(brand="PainAway")
+            fetch_drug_record(brand="PainAway 200", strength="200 mg caplet")
+        """
+        payload = {
+            "din": din.upper() or "",
+            "company": company.upper() or "",
+            "brand": brand.upper() or "",
+            "strength": strength.upper() or "",
+        }
+
+        try:
+            resp = requests.post(DRUG_SEARCH_ENDPOINT, json=payload, timeout=timeout)
+        except requests.RequestException as exc:  # network / connection error
+            self.logging.info(f"Request error: {exc}")
+            return None
+
+        if raise_on_http_error:
+            try:
+                resp.raise_for_status()
+            except requests.HTTPError as exc:
+                self.logging.info(f"HTTP error: {exc}  (status={resp.status_code})")
+                # still try to return JSON content if any
+                try:
+                    return resp.json()
+                except Exception:
+                    return None
+
+        # For non‑2xx when not raising, just return JSON (may contain empty row)
+        try:
+            return resp.json()
+        except ValueError:
+            self.logging.info("Response was not valid JSON.")
+            return None
