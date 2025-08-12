@@ -164,7 +164,7 @@ class CollectInboundData:
         for char in "pending":
             self.ui_action.action(char)
         self.ui_action.action("enter")
-        for _ in range(3):      # 4 for other than pending
+        for _ in range(3):      # 4 for other than pending (3)
             self.ui_action.action("tab")
 
         number_of_docs = 0
@@ -259,6 +259,148 @@ class CollectInboundData:
         return step_status, "", inbound_documents
 
     def _step3__create_work_item(self, inbound_documents) -> tuple[bool, str, list, str]:
+        step_status = False
+        retry = self.default_retry
+        pres_documents = []
+        work_id = ""
+
+        # Check server status with retry
+        server_status = any(self._check_server_status() for _ in range(retry))
+        if not server_status:
+            return (step_status,
+                    "Unable to connect to the server. If the issue persists, please contact support.",
+                    pres_documents, work_id)
+
+        timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M")
+        work_id = f"WorkItem_{timestamp}"
+        work_id_path = os.path.join(self.work_storage_folder, work_id)
+        os.makedirs(work_id_path, exist_ok=True)
+        self.logging.info(f"Created work item: {work_id_path}")
+
+        doc_ix = 1
+        for document_path in inbound_documents:
+            extracted_data = self._extract_document_data(document_path)
+            medicines = extracted_data.get("Medicine-Details", [])
+
+            if len(medicines):
+                document_full_name = os.path.split(document_path)[-1]
+
+                if self.unsecured:
+                    # ── Unencrypted flow ────────────────────────────────────────────
+                    document_folder = os.path.join(work_id_path, document_full_name)
+                    os.makedirs(document_folder, exist_ok=True)
+
+                    sample_path = os.path.join(document_folder, document_full_name)
+                    extracted_path = os.path.join(document_folder, "extraction.json")
+                    prescription_path = os.path.join(document_folder, "prescription.json")
+                    pdf_path = os.path.join(document_folder, "sample.pdf")
+
+                    shutil.copy(document_path, sample_path)
+
+                    # Save embedded PDF (if present) and remove it from JSON payload
+                    pdf_base64 = extracted_data.pop("PDF", "").strip()
+                    if pdf_base64:
+                        with open(pdf_path, "wb") as pdf_file:
+                            pdf_file.write(base64.b64decode(pdf_base64))
+
+                    with open(extracted_path, "w", encoding="utf-8") as fd:
+                        json.dump(extracted_data, fd, indent=4, ensure_ascii=False)
+
+                    # Prescription is identical content to extraction in this flow
+                    shutil.copyfile(extracted_path, prescription_path)
+
+                else:
+                    # ── Encrypted flow (batch via files-encryption) ────────────────
+                    # Folder is named with .enc (to match your existing layout)
+                    enc_folder_name = document_full_name + ".enc"
+                    document_folder = os.path.join(work_id_path, enc_folder_name)
+                    os.makedirs(document_folder, exist_ok=True)
+
+                    # Final ciphertext file paths
+                    sample_path = os.path.join(document_folder, enc_folder_name)  # original sample → *.enc
+                    extracted_path = os.path.join(document_folder, "extraction.json.enc")
+                    prescription_path = os.path.join(document_folder, "prescription.json.enc")
+                    pdf_enc_path = os.path.join(document_folder, "sample.pdf.enc")
+
+                    # Build one payload for all encryptables for THIS document
+                    files_payload = []
+                    target_map = {}  # input filename -> final output path
+
+                    with ExitStack() as stack:
+                        # 1) Original inbound doc (use its original basename as "filename")
+                        orig_name = os.path.basename(document_path)
+                        tmp_fd, tmp_sample = tempfile.mkstemp(suffix=os.path.splitext(orig_name)[1] or ".bin")
+                        stack.callback(os.unlink, tmp_sample)
+                        with os.fdopen(tmp_fd, "wb") as tmp_out, open(document_path, "rb") as src:
+                            shutil.copyfileobj(src, tmp_out)
+
+                        fs = open(tmp_sample, "rb")
+                        stack.callback(fs.close)
+                        files_payload.append(("files", (orig_name, fs, "application/octet-stream")))
+                        target_map[orig_name] = sample_path  # will write as orig_name.enc
+
+                        # 2) Embedded PDF from extraction (if present)
+                        pdf_b64 = extracted_data.pop("PDF", "").strip()
+                        if pdf_b64:
+                            tmp_fd, tmp_pdf = tempfile.mkstemp(suffix=".pdf")
+                            stack.callback(os.unlink, tmp_pdf)
+                            with os.fdopen(tmp_fd, "wb") as tmp_pdf_f:
+                                tmp_pdf_f.write(base64.b64decode(pdf_b64))
+
+                            fs_pdf = open(tmp_pdf, "rb");
+                            stack.callback(fs_pdf.close)
+                            files_payload.append(("files", ("sample.pdf", fs_pdf, "application/pdf")))
+                            target_map["sample.pdf"] = pdf_enc_path
+
+                        # 3) Extraction JSON (also used for prescription)
+                        tmp_fd, tmp_json = tempfile.mkstemp(suffix=".json")
+                        stack.callback(os.unlink, tmp_json)
+                        with os.fdopen(tmp_fd, "w", encoding="utf-8") as tmp_json_f:
+                            json.dump(extracted_data, tmp_json_f, indent=4, ensure_ascii=False)
+
+                        fs_json = open(tmp_json, "rb")
+                        stack.callback(fs_json.close)
+                        files_payload.append(("files", ("extraction.json", fs_json, "application/json")))
+                        target_map["extraction.json"] = extracted_path  # we'll duplicate to prescription later
+
+                        # 4) Call batch encryption once
+                        resp = requests.post(ENCRYPT_ENDPOINT, files=files_payload, timeout=60)
+                        resp.raise_for_status()
+                        items = resp.json() or []
+
+                    # Decode and write ciphertexts
+                    # API returns [{"filename": <name>, "encrypted": <base64>}, ...]
+                    # Save each to its mapped *.enc path
+                    name_to_blob = {it["filename"]: it["encrypted"] for it in items if
+                                    "filename" in it and "encrypted" in it}
+
+                    # Ensure output directory exists (already created above)
+                    for in_name, out_path in target_map.items():
+                        b64 = name_to_blob.get(in_name, "")
+                        if not b64:
+                            raise ValueError(f"Encryption API missing item for {in_name}")
+                        with open(out_path, "wb") as f:
+                            f.write(base64.b64decode(b64))
+
+                    # Prescription JSON ciphertext is identical to extraction.json.enc
+                    shutil.copyfile(extracted_path, prescription_path)
+
+                pres_documents.append(sample_path)
+                self.logging.info(f"Inbound Document #{doc_ix} moved to work item.")
+            else:
+                self.logging.info(f"Inbound Document #{doc_ix} is not valid prescription.")
+
+            doc_ix += 1
+            os.remove(document_path)
+
+        if not len(pres_documents):
+            shutil.rmtree(work_id_path)
+            return step_status, "No prescription found in this inbound batch.", inbound_documents, work_id
+
+        step_status = True
+        return step_status, "", pres_documents, work_id
+
+    def _step3__create_work_item_old(self, inbound_documents) -> tuple[bool, str, list, str]:
         step_status = False
         retry = self.default_retry
         pres_documents = []
@@ -372,7 +514,7 @@ class CollectInboundData:
         return step_status, "", pres_documents, work_id
 
     @staticmethod
-    def _encrypt_temp_and_save(tmp_path: str, final_path: str, filename: str, mime: str) -> None:
+    def _encrypt_temp_and_save_old(tmp_path: str, final_path: str, filename: str, mime: str) -> None:
         """Stream-encrypt tmp_path via REST and store ciphertext to final_path."""
         with open(tmp_path, "rb") as plain_file, requests.post(
                 ENCRYPT_ENDPOINT,

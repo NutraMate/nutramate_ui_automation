@@ -44,6 +44,9 @@ def run_uploader(exe_path: str | Path,
     """
     cmd = [sys.executable, str(exe_path), "upload", "--folder", str(folder_path)]
     # cmd = [sys.executable, str(exe_path), "collect"]
+           # "--inbound", str(r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\inbound"),
+           # "--work", str(r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage")
+           # ]
     print(f"\n▶ Running: {' '.join(cmd)}\n")
 
     cp = subprocess.run(
@@ -65,7 +68,7 @@ if __name__ == "__main__":
     # ──── USER-SUPPLIED SETTINGS ───────────────────────────────────────────
     EXE_PATH = r"local_run.py"
 
-    FOLDER_PATH = r"C:\Users\kroll\AppData\Roaming\NedAI\NutramateUIAgent\storage\WorkID1\sample1.pdf.enc"
+    FOLDER_PATH = r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\WorkItem_2025-08-11_23-34\Gecta.pdf.enc"
 
     # FOLDER_PATH = r"C:\Users\parag\AppData\Roaming\NedAI\NutramateUIAgent\storage\WID\1.jpg.enc"
     WORKING_DIR = None  # e.g. r"C:\Program Files\NedAI" or leave as None

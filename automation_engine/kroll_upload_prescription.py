@@ -6,6 +6,7 @@ import yaml
 import json
 import time
 import shutil
+import base64
 import pathlib
 import tempfile
 import requests
@@ -48,6 +49,7 @@ class KrollUploadPrescription:
         self.logging.info(f"Prescription Folder: {prescription_folder}")
         self.logging.info(f"Logs File: {prescription_logs_file}")
         self.logging.info(f"Start Over: {start_over}")
+        self.start_over = start_over
 
         self.flow_config_path = prescription_flow_file
         self.automation_flow = self._load_flow_from_config(start_over)
@@ -65,7 +67,7 @@ class KrollUploadPrescription:
         self.patient_age = 20
 
         self.qty_pos = []
-        self.default_retry = 7
+        self.default_retry = 10
 
     def execute(self) -> dict:
         try:
@@ -172,7 +174,7 @@ class KrollUploadPrescription:
 
                 step5_details = self.automation_flow["step_5"][drug_key]
                 drug_data = self.pr_data["Medicine-Details"][step5_details["index"]]
-                self.logging.info(f"Step 5: Selecting drug: {drug_data['Name']}")
+                self.logging.info(f"Step 5: Selecting drug: {drug_data['BrandName']}")
 
                 if not step5_details["status"]:
                     method = getattr(self, step5_details["action"], None)
@@ -185,7 +187,7 @@ class KrollUploadPrescription:
             self.automation_flow["process_last_step"] = "selected-drugs"
 
             # Step 6: Start Adjudication process
-            jd_call = self.pr_data["Adjudication-Decision"].lower()
+            jd_call = self.pr_data.get("Adjudication-Decision", "ignore").lower()
             self.ui_action.sleep(1)
             if jd_call != "ignore":
 
@@ -219,81 +221,102 @@ class KrollUploadPrescription:
             return self._return_response(e, return_type="error")
 
     def _step1__open_kroll_window(self) -> tuple[bool, str]:
+        def _open_kroll():
+            sub_step_status = False
+            sub_step_message = "not able to find kroll window, please open and login into kroll."
+
+            manager = WinSoftwareManager(keyword="", logger=self.logging)
+            apps = manager.get_all_titles()
+            pattern = re.compile(r'^\d+-.*')
+            filtered_apps = [app for app in apps if pattern.match(app)]
+            self.logging.info(f"Filtered applications: {filtered_apps}")
+            kroll_app = filtered_apps[0] if filtered_apps else None
+
+            if not kroll_app:
+                return sub_step_status, sub_step_message
+
+            manager = WinSoftwareManager(keyword=kroll_app, logger=self.logging)
+
+            try:
+                hwnd = manager.open_software()
+                manager.center_window(hwnd)
+                (starting_coors, win_width, win_height) = manager.get_window_geometry(hwnd)
+
+                self.kr_x, self.kr_y = starting_coors
+                self.kr_w, self.kr_h = [win_width, win_height]
+
+                self.ui_action.update_coors([self.kr_x, self.kr_y, self.kr_w, self.kr_h])
+                self.logging.info(f"Kroll window coordinates: {((self.kr_x, self.kr_y), (self.kr_w, self.kr_h))}")
+
+                sub_step_status = True
+                sub_step_message = ""
+                return sub_step_status, sub_step_message
+
+            except Exception:
+                return sub_step_status, sub_step_message
+
+        kroll_status, kroll_message = _open_kroll()
+        if not kroll_status:
+            return kroll_status, kroll_message
 
         step_status = False
-        step_message = "not able to find kroll window, please open and login into kroll."
+        step_message = kroll_message
 
-        manager = WinSoftwareManager(keyword="", logger=self.logging)
-        apps = manager.get_all_titles()
-        pattern = re.compile(r'^\d+-.*')
-        filtered_apps = [app for app in apps if pattern.match(app)]
-        self.logging.info(f"Filtered applications: {filtered_apps}")
-        kroll_app = filtered_apps[0] if filtered_apps else None
+        if self.start_over:
+            for _ in range(self.default_retry):
+                self.ui_action.alt_hotkey("x")
+                current_screen = self._get_current_screen(looking_for=["kroll_screen"])
+                if current_screen == "kroll_screen":
+                    step_status = True
+                    return step_status, ""
+                else:
+                    _open_kroll()
+        else:
+            last_step = self.automation_flow["process_last_step"]
+            if not last_step or last_step == "loaded-kroll":
+                self.ui_action.alt_hotkey("x")
+                current_screen = self._get_current_screen(looking_for=["kroll_screen"])
+                if current_screen == "kroll_screen":
+                    step_status = True
+                    return step_status, ""
 
-        if not kroll_app:
-            return step_status, step_message
+            elif last_step == "selected-patient":
+                current_screen = self._get_current_screen(looking_for=["drop_off"], action_cmd="f11")
+                if current_screen == "drop_off":
+                    step_status = True
+                    return step_status, ""
 
-        manager = WinSoftwareManager(keyword=kroll_app, logger=self.logging)
+            elif last_step in ["selected-doctor", "uploaded-script-file", "selected-drugs"]:
+                current_screen = self._get_current_screen(looking_for=["drop_off", "upload_prescription"])
+                if current_screen == "upload_prescription":
+                    search_for = ["cancel"]
+                    look_in_grids = [2]
+                    search_result = self._find_words_positions(search_for, look_in_grids)
 
-        try:
-            hwnd = manager.open_software()
-            manager.center_window(hwnd)
-            (starting_coors, win_width, win_height) = manager.get_window_geometry(hwnd)
+                    cancel_button = []
+                    for word in search_result:
+                        if word["word"] in "cancel" and len(word["positions"]):
+                            cancel_button = word["positions"][0]["pos_details"]["position"]
+                            break
 
-            self.kr_x, self.kr_y = starting_coors
-            self.kr_w, self.kr_h = [win_width, win_height]
+                    if not len(cancel_button):
+                        step_message = "Unable to cancel upload scanning, please do it manually."
+                        return step_status, step_message
 
-            self.ui_action.update_coors([self.kr_x, self.kr_y, self.kr_w, self.kr_h])
-            self.logging.info(f"Kroll window coordinates: {((self.kr_x, self.kr_y), (self.kr_w, self.kr_h))}")
+                    px, py = cancel_button
+                    px += self.kr_x
+                    py += self.kr_y
 
-        except Exception:
-            return step_status, step_message
+                    # self.ui_action.move_cursor_at(px, py)
+                    self.ui_action.click_at(px, py)
 
-        last_step = self.automation_flow["process_last_step"]
-        if not last_step or last_step == "loaded-kroll":
-            self.ui_action.alt_hotkey("x")
-            current_screen = self._get_current_screen(looking_for=["kroll_screen"])
-            if current_screen == "kroll_screen":
-                step_status = True
-                return step_status, ""
-
-        elif last_step == "selected-patient":
-            current_screen = self._get_current_screen(looking_for=["drop_off"], action_cmd="f11")
-            if current_screen == "drop_off":
-                step_status = True
-                return step_status, ""
-
-        elif last_step in ["selected-doctor", "uploaded-script-file", "selected-drugs"]:
-            current_screen = self._get_current_screen(looking_for=["drop_off", "upload_prescription"])
-            if current_screen == "upload_prescription":
-                search_for = ["cancel"]
-                look_in_grids = [2]
-                search_result = self._find_words_positions(search_for, look_in_grids)
-
-                cancel_button = []
-                for word in search_result:
-                    if word["word"] in "cancel" and len(word["positions"]):
-                        cancel_button = word["positions"][0]["pos_details"]["position"]
-                        break
-
-                if not len(cancel_button):
-                    step_message = "Unable to cancel upload scanning, please do it manually."
-                    return step_status, step_message
-
-                px, py = cancel_button
-                px += self.kr_x
-                py += self.kr_y
-
-                # self.ui_action.move_cursor_at(px, py)
-                self.ui_action.click_at(px, py)
-
-            self.ui_action.action("f11")
-            current_screen = self._get_current_screen(looking_for=["drop_off"])
-            if current_screen == "drop_off":
-                step_status = True
-                return step_status, ""
-        elif last_step in ["selected-drugs", "completed"]:
-            step_message = "prescription details updated already"
+                self.ui_action.action("f11")
+                current_screen = self._get_current_screen(looking_for=["drop_off"])
+                if current_screen == "drop_off":
+                    step_status = True
+                    return step_status, ""
+            elif last_step in ["selected-drugs", "completed"]:
+                step_message = "prescription details updated already"
 
         return step_status, step_message
 
@@ -560,41 +583,45 @@ class KrollUploadPrescription:
             encrypted_pdf_path = pathlib.Path(enc_prescription_path).expanduser()
 
             with ExitStack() as stack:
-                # Open encrypted PDF for upload
-                enc_fd = stack.enter_context(encrypted_pdf_path.open("rb"))
+                # Build list-style payload (even for a single file), like encrypt_files.py
+                fobj = stack.enter_context(encrypted_pdf_path.open("rb"))
+                files_payload = [
+                    ("files", (encrypted_pdf_path.name, fobj, "application/octet-stream"))
+                ]
 
-                # Submit to /decrypt/ (streaming upload & download)
-                with requests.post(
-                        DECRYPT_ENDPOINT,
-                        files={"file": (encrypted_pdf_path.name, enc_fd, "application/pdf")},
-                        stream=True,
-                        timeout=60,
-                ) as resp:
-                    resp.raise_for_status()
+                # Post list, expect list back: [{"filename": "...", "decrypted": "<base64>"}]
+                resp = requests.post(DECRYPT_ENDPOINT, files=files_payload, timeout=60)
+                resp.raise_for_status()
+                resp_data = resp.json()
 
-                    # Create temp file for decrypted PDF
-                    tmp_fd, tmp_path = tempfile.mkstemp(suffix=".pdf")
-                    # Register deletion when the stack closes
-                    stack.callback(os.unlink, tmp_path)
+                if not isinstance(resp_data, list) or not resp_data:
+                    raise ValueError("Decryption API returned an unexpected payload (expected non-empty list).")
 
-                    with os.fdopen(tmp_fd, "wb") as tmp_pdf:
-                        for chunk in resp.iter_content(chunk_size=8192):
-                            tmp_pdf.write(chunk)
-
-                # At this point the decrypted PDF is safely on disk and
-                # will remain available until we exit the ExitStack block.
-                self.ui_action.write_text(
-                    text=tmp_path, action="enter"
+                # Try to find the matching item by filename; fallback to first item
+                item = next(
+                    (it for it in resp_data if it.get("filename") == encrypted_pdf_path.name),
+                    resp_data[0],
                 )
+
+                decrypted_b64 = item.get("decrypted")
+                if not decrypted_b64:
+                    raise ValueError("Decryption API item missing 'decrypted' base64 payload.")
+
+                # Write the decoded PDF to a temp file (cleaned up when the stack exits)
+                tmp_fd, tmp_path = tempfile.mkstemp(suffix=".pdf")
+                stack.callback(os.unlink, tmp_path)
+                with os.fdopen(tmp_fd, "wb") as tmp_pdf:
+                    tmp_pdf.write(base64.b64decode(decrypted_b64))
+
+                # Use the decrypted file path in the UI
+                self.ui_action.write_text(text=tmp_path, action="enter")
 
                 current_screen = self._get_current_screen(looking_for=["upload_prescription"], retry=10)
                 if current_screen == "upload_prescription":
                     return True
 
         else:
-            self.ui_action.write_text(
-                text=self.prescription_path, action="enter"
-            )
+            self.ui_action.write_text(text=self.prescription_path, action="enter")
             return True
 
         return False
@@ -623,7 +650,7 @@ class KrollUploadPrescription:
 
         # select pack size if needed
         pack_size = 0
-        if rx_data["Disp_In_Pack_Size"]:
+        if rx_data.get("Disp_In_Pack_Size", False):
             sub_step_status, sub_step_message = self._select_rx(rx_data)
             if not sub_step_status:
                 return sub_step_status, sub_step_message
@@ -677,8 +704,29 @@ class KrollUploadPrescription:
         step_message = ""
         drop_off_screen = False
         rx_inactive = False
+        existed_drug_db = {}
+        new_drug_db = {}
 
-        select_type_get = rx_data.get("SelectBy").lower()
+        if existed_rx:
+            existed_drug_din = existed_rx["DIN"]
+            existed_drug_db = self.fetch_drug_record(din=existed_drug_din)
+            self.logging.info(f"Existed Drug from DB using DIN ({existed_drug_din}): {existed_drug_db}")
+
+            # get drug form info also
+
+            if existed_drug_db:
+                rx_strength = rx_data.get("Strength", "")
+                existed_rx_strength = self._keep_from_first_digit(existed_drug_db["Strength"])
+                strength_similarity = self._words_similarity(existed_rx_strength, rx_strength, "Strength")
+
+                if strength_similarity < 0.7:
+                    new_drug_db = self.fetch_drug_record(
+                        company=existed_drug_db["Company"], brand=existed_drug_db["Product"], strength=rx_strength
+                    )
+
+        self.logging.info(f"New Drug from DB: {new_drug_db}")
+
+        select_type_get = rx_data.get("SelectBy", "patient").lower()
         if "patient" in select_type_get:
             select_type = "patient"
         elif "brand" in select_type_get:
@@ -688,70 +736,35 @@ class KrollUploadPrescription:
 
         self.logging.info(f"SelectBy Selected `{select_type_get}`, using operation: {select_type}")
 
-        if select_type == "brand":
-            rx_din_search = rx_data.get("DIN", "")
-            if rx_din_search:
-                step_status, step_message, drop_off_screen, rx_inactive = self._search_rx(
-                    rx_din_search, rx_data, search_method=select_type
-                )
+        # if there is requirement of new drug search it
+        rx_din_search = new_drug_db.get("Product", "")  # DIN -> Product till form is not confirmed
+        if len(rx_din_search):
+            step_status, step_message, drop_off_screen, rx_inactive = self._search_rx(
+                rx_din_search, rx_data, search_method=select_type
+            )
+            if step_status:
+                self.logging.info(f"Searched RX using DIN - {rx_din_search}")
 
-                if step_status:
-                    self.logging.info(f"Searched RX using DIN - {rx_din_search}")
+        elif existed_drug_db:
+            step_status = True
+            drop_off_screen = True
 
-            if not step_status:
-                rx_brand_name = rx_data.get("BrandName", "")
-                rx_strength = self._first_numeric(rx_data.get("Strength", ""))
-                rx_brand_search = f"{rx_brand_name},{rx_strength}"
-                step_status, step_message, drop_off_screen, rx_inactive = self._search_rx(
-                    rx_brand_search, rx_data, search_method=select_type
-                )
+        # if unable to search
+        substitution_allowed = rx_data.get("SubstitutionAllowed", True)
+        if not step_status:
+            if substitution_allowed:
+                rx_name = self._first_word(rx_data.get("GenericName", ""), full_text=True)
+            else:
+                rx_name = self._first_word(rx_data.get("BrandName", ""), full_text=True)
 
-                if step_status:
-                    self.logging.info(f"Searched RX using BrandName - {rx_din_search}")
+            rx_strength = self._first_numeric(rx_data.get("Strength", ""))
+            rx_search = f"{rx_name},{rx_strength}"
+            step_status, step_message, drop_off_screen, rx_inactive = self._search_rx(
+                rx_search, rx_data, search_method=select_type
+            )
 
-        else:
-            if select_type == "patient" and existed_rx:
-                rx_strength = rx_data.get("Strength", "")
-                current_rx_strength = self._keep_from_first_digit(existed_rx["BrandName"])
-                strength_similarity = self._words_similarity(current_rx_strength, rx_strength, "Strength")
-
-                if strength_similarity > 0.5:   # correct it to less than 0.5
-                    step_status = True
-                    step_message = ""
-                    drop_off_screen = True
-                else:
-                    drug_din = existed_rx["DIN"]
-                    drug_db = self.fetch_drug_record(din=drug_din)
-                    self.logging.info(f"Drug from DB using DIN ({drug_din}): {drug_db}")
-
-                    if drug_db:
-                        new_drug = self.fetch_drug_record(
-                            company=drug_db["Company"], brand=drug_db["Product"], strength=rx_strength
-                        )
-                        self.logging.info(f"New Drug from DB: {new_drug}")
-
-                        if new_drug:
-                            new_din = new_drug["DIN"]
-                            step_status, step_message, drop_off_screen, rx_inactive = self._search_rx(
-                                new_din, rx_data, search_method=select_type
-                            )
-
-                            if step_status:
-                                self.logging.info(f"Searched RX using new DIN - {new_din}")
-
-            if not step_status:
-                select_type = "generic"
-
-            if select_type == "generic":
-                rx_generic_name = self._first_word(rx_data.get("GenericName", ""), full_text=True)
-                rx_strength = self._first_numeric(rx_data.get("Strength", ""))
-                rx_generic_search = f"{rx_generic_name},{rx_strength}"
-                step_status, step_message, drop_off_screen, rx_inactive = self._search_rx(
-                    rx_generic_search, rx_data, search_method=select_type
-                )
-
-                if step_status:
-                    self.logging.info(f"Searched RX using GenericName - {rx_generic_search}")
+            if step_status:
+                self.logging.info(f"Searched RX using Name - {rx_search}")
 
         if not drop_off_screen:
             drop_off_error = (f"Something went wrong; not on the drop-off screen. Try again. "
@@ -759,16 +772,20 @@ class KrollUploadPrescription:
             self.logging.error(drop_off_error)
             return step_status, drop_off_error
 
-        if step_status:
+        if step_status and substitution_allowed:
             step_status, step_message = self._select_alternative_drug(select_type, rx_inactive)
+            self.logging.info(f"Alternative drug selection status: {step_status} ({step_message})")
+            self.ui_action.sleep(1)
 
-            if step_status:
-                current_screen = self._get_current_screen(looking_for=["drop_off"])
-                if current_screen == "drop_off":
-                    pass
+            current_screen = self._get_current_screen(looking_for=["drop_off", "alt_drug_list"])
+            if step_status and current_screen == "drop_off":
+                pass
             else:
+                self.logging.info(f"Unable to find drug in generic equivalent for "
+                                  f"SearchBy {rx_data.get("SelectBy").upper()}")
                 self.ui_action.action("esc")
                 self.ui_action.sleep(1)
+                step_status = True
 
         return step_status, step_message
 
@@ -1116,7 +1133,7 @@ class KrollUploadPrescription:
             return step_status, "after sig something went wrong"
 
         # ---------- 2. Collect Quantity, Refills and Days ----------
-        if rx_data["Disp_In_Pack_Size"] and pack_size:
+        if rx_data.get("Disp_In_Pack_Size", False) and pack_size:
             new_disp_qty = float(rx_data["Quantity"]) / float(pack_size)
             if new_disp_qty % 1 == 0:
                 new_disp_qty = max(1, int(new_disp_qty))
@@ -1149,17 +1166,22 @@ class KrollUploadPrescription:
                 dosage = 1
             self.logging.info(f"[Nursing] Dosage: {dosage}")
 
-            if int(qty) >= 28:
-                qty = 28 * (frequency * dosage)
+            try:
+                bubble_pack_days = int(existed_rx.get("Days", 28))
+            except (TypeError, ValueError):
+                bubble_pack_days = 28
 
-            if int(days) >= 28:
-                days_mod = int(days) // 28
+            if int(qty) >= bubble_pack_days:
+                qty = bubble_pack_days * (frequency * dosage)
+
+            if int(days) >= bubble_pack_days:
+                days_mod = int(days) // bubble_pack_days
                 refills = days_mod - 1
 
-                days = "28"
+                days = str(bubble_pack_days)
                 if existed_rx:
                     if "Y" in existed_rx["U"].upper():
-                        days = "28"
+                        days = str(bubble_pack_days)
 
             self.logging.info(f"[Nursing] DISP QTY: {qty}")
             self.logging.info(f"[Nursing] Refills: {refills}")
@@ -1188,9 +1210,10 @@ class KrollUploadPrescription:
         if rx_status == "auto":
             rx_status = "fill"
             if existed_rx:
-                self.logging.info(f"Existed Rx Due: {existed_rx["Due"]}")
-                if float(existed_rx["Due"]) > 0:
-                    rx_status = "unfill"
+                if "Due" in existed_rx:
+                    self.logging.info(f"Existed Rx Due: {existed_rx["Due"]}")
+                    if str(existed_rx["Due"].replace(" ", "")) and "-" not in str(existed_rx["Due"]):
+                        rx_status = "unfill"
 
         self.logging.info(f"Rx Status: {rx_status}")
 
@@ -1396,41 +1419,60 @@ class KrollUploadPrescription:
         return response
 
     def _collect_prescription_data(self, prescription_path: str) -> dict:
+
         enc_prescription_path = f"{prescription_path}.enc"
+
         if os.path.exists(enc_prescription_path):
             encrypted_path = pathlib.Path(enc_prescription_path).expanduser()
 
             with ExitStack() as stack:
-                # ① Open encrypted file for streaming upload
+                # ① Open encrypted file
                 enc_file = stack.enter_context(encrypted_path.open("rb"))
 
-                # ② Use requests' streaming upload & download
-                with requests.post(
-                        DECRYPT_ENDPOINT,
-                        files={"file": (encrypted_path.name, enc_file, "application/octet-stream")},
-                        stream=True,  # stream so we can pipe straight to file
-                        timeout=60,
-                ) as resp:
-                    resp.raise_for_status()
+                # ② Post to batch endpoint exactly like decrypt_files.py (field name "files")
+                #    Even for a single file, the API returns a list of result objects.
+                files_payload = [("files", (encrypted_path.name, enc_file, "application/octet-stream"))]
+                resp = requests.post(
+                    DECRYPT_ENDPOINT,
+                    files=files_payload,
+                    timeout=60,
+                )
+                resp.raise_for_status()
 
-                    # ③ Create a temp file that *isn't* auto-deleted yet
-                    temp_fd, temp_path = tempfile.mkstemp(suffix=".json")
-                    stack.callback(os.unlink, temp_path)  # ensure deletion at the end
-                    with os.fdopen(temp_fd, "wb") as tmp_out:
-                        for chunk in resp.iter_content(chunk_size=8192):
-                            tmp_out.write(chunk)
+                results = resp.json()
+                if not isinstance(results, list) or not results:
+                    raise ValueError("Decryption API returned unexpected payload (not a non-empty list).")
+
+                item = results[0]
+                filename = item.get("filename")
+                if "error" in item:
+                    raise RuntimeError(f"Decryption failed for {filename or encrypted_path.name}: {item.get('error')}")
+
+                b64blob = item.get("decrypted")
+                if not b64blob:
+                    raise ValueError(
+                        f"Decryption API response missing 'decrypted' for {filename or encrypted_path.name}.")
+
+                # ③ Write decoded bytes to a temp file (mirrors your original temp-file flow)
+                raw_bytes = base64.b64decode(b64blob)
+                temp_fd, temp_path = tempfile.mkstemp(suffix=".json")
+                stack.callback(os.unlink, temp_path)  # ensure deletion after use
+                with os.fdopen(temp_fd, "wb") as tmp_out:
+                    tmp_out.write(raw_bytes)
 
                 # ④ Load JSON
                 with open(temp_path, "r", encoding="utf-8") as jf:
                     data = json.load(jf)
 
+                self.logging.info(
+                    f"Prescription data decrypted & loaded successfully from {filename or encrypted_path.name}.")
                 return data
 
-        else:
-            with open(prescription_path, 'r') as json_file:
-                data = json.load(json_file)
-                self.logging.info(f"Prescription data loaded successfully.")
-                return data
+        # Fallback: not encrypted — load directly
+        with open(prescription_path, "r", encoding="utf-8") as json_file:
+            data = json.load(json_file)
+            self.logging.info("Prescription data loaded successfully.")
+            return data
 
     def _load_flow_from_config(self, start_over: bool) -> dict:
 
@@ -1459,6 +1501,35 @@ class KrollUploadPrescription:
 
     @staticmethod
     def _first_word(text: str, full_text: bool = False) -> str:
+        t = text.upper().strip()
+
+        # 1) Strip leading symbol if the very first char is non-alpha (original rule)
+        if t and NON_ALPHA.match(t[0]):
+            # keep after the first symbol; if a 2nd symbol exists and comes later, stop before it
+            m2 = NON_ALPHA.search(t, 1)
+            segment = t[1:m2.start()] if m2 and m2.start() > 1 else t[1:]
+            return segment.strip() if full_text else (segment.strip().split()[0] if segment.strip() else '')
+
+        # 2) If we have an UPPERCASE prefix followed by a hyphen (e.g., APO-*, SANDOZ-*),
+        #    treat it as a tag and keep what's after it.
+        m_hy = re.match(r'^([A-Z]+)-(.+)$', t)
+        if m_hy:
+            rhs = m_hy.group(2).strip()
+            return rhs if full_text else (rhs.split()[0] if rhs else '')
+
+        # 3) Otherwise, normal case:
+        #    - full_text=True → keep the whole string
+        #    - full_text=False → keep before the first non-alpha (numbers/punct)
+        if full_text:
+            return t
+
+        m1 = NON_ALPHA.search(t)
+        segment = t[:m1.start()] if m1 else t
+        token = segment.strip().split()[0] if segment.strip() else ''
+        return token
+
+    @staticmethod
+    def _first_word_old(text: str, full_text: bool = False) -> str:
         """
         • Locate the 1st and (if present) 2nd non-alphabetic, non-space character.
         • If the very first character of the string is non-alpha  … keep the part

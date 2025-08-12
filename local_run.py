@@ -53,9 +53,9 @@ def collect_inbound_data(inbound_storage=None, work_storage=None, unsecured=Fals
         Result from the data collection process
     """
     if not inbound_storage or not work_storage:
-        base_dir = Path(__file__).parent.parent.absolute()
-        inbound_storage = inbound_storage or base_dir / "inbound_storage"
-        work_storage = work_storage or base_dir / "storage"
+        base_dir = os.path.join(os.environ.get('APPDATA'), "NutraMate")
+        inbound_storage = os.path.join(base_dir, "inbound_storage")
+        work_storage = os.path.join(base_dir, "storage")
 
     inbound_storage = Path(inbound_storage)
     work_storage = Path(work_storage)
