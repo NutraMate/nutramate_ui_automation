@@ -15,7 +15,9 @@ from datetime import datetime
 
 from pathlib import Path
 from contextlib import ExitStack
+from PIL import ImageMath
 
+from .loader import OverlayLoader
 from .logger import Logger
 from .ui_actions import UIAction
 from .ui_analysis import UIAnalysis
@@ -26,7 +28,8 @@ from . import RXS_EXTRACTOR_URL, ENCRYPT_ENDPOINT, COMPARE_PDF_URL, SCRIPT_TITLE
 
 class CollectInboundData:
 
-    def __init__(self, inbound_storage_folder: str, work_storage_folder: str, unsecured: bool):
+    def __init__(self, inbound_storage_folder: str, work_storage_folder: str, unsecured: bool,
+                 delete_inbound: bool, inbound_count: int | None):
         os.makedirs(inbound_storage_folder, exist_ok=True)
         os.makedirs(work_storage_folder, exist_ok=True)
         logs_file = os.path.join(inbound_storage_folder, "logs.log")
@@ -37,15 +40,20 @@ class CollectInboundData:
         self.logging.info(f"Logs File: {logs_file}")
 
         self.inbound_storage_folder = inbound_storage_folder
-        self.work_storage_folder = work_storage_folder
+
+        timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M")
+        self.work_id = f"WorkItem_{timestamp}"
+        self.work_id_path = os.path.join(work_storage_folder, self.work_id)
 
         self.ui_action = UIAction(self.logging)
 
         self.kr_x, self.kr_y = 0, 0
         self.kr_w, self.kr_h = self.ui_action.screen_size
 
-        self.default_retry = 7
+        self.default_retry = 10
         self.unsecured = unsecured
+        self.delete_inbound = delete_inbound
+        self.inbound_count = inbound_count
 
     def execute(self):
         try:
@@ -61,71 +69,74 @@ class CollectInboundData:
                 return self._return_response(step_message, return_type="error")
             self.logging.info(f"Step 1 Completed!")
 
-            # Step 2: Open patient profile
+            # Step 2: Open inbound list and create work items
             self.logging.info("Step 2: Load Inbound data.")
-            step_status, step_message, inbound_documents = self._step2__load_inbound_docs()
+            step_status, step_message, pres_documents = self._step2__load_inbound_docs()
             if not step_status:
                 return self._return_response(step_message, return_type="error")
-            self.logging.info(f"Step 2 Completed!")
-
-            manager = WinSoftwareManager(keyword=SCRIPT_TITLE, logger=self.logging)
-            manager.get_all_titles()
-            full_screen = SCRIPT_TITLE == "NutraMate AI"
-            manager.open_software(full_screen=full_screen)
-
-            # Step 3: Send documents to AWS and move correct documents into work folder
-            self.logging.info("Step 3: Creating work item.")
-            step_status, step_message, pres_documents, work_item = self._step3__create_work_item(inbound_documents)
-            if not step_status:
-                return self._return_response(step_message, return_type="error", alt_key=False)
-            self.logging.info(f"Step 3 Completed!")
             self.logging.info(f"Number of prescriptions found: {len(pres_documents)}")
+            self.logging.info(f"Step 2 Completed!")
 
             process_end_time = time.time() - process_start_time
             self.logging.info(f"Process completed in {process_end_time} seconds.")
 
-            return self._return_response(work_item, return_type="info", alt_key=False)
+            return self._return_response(self.work_id, return_type="info")
         except Exception as e:
             return self._return_response(e, return_type="error")
 
     def _step1__open_kroll_window(self) -> tuple[bool, str]:
 
+        def _open_kroll():
+            manager = WinSoftwareManager(keyword="", logger=self.logging)
+
+            sub_step_status, sub_step_message = manager.check_screen_settings()
+            if not sub_step_status:
+                return sub_step_status, sub_step_message
+
+            apps = manager.get_all_titles()
+            pattern = re.compile(r'^\d+-.*')
+            filtered_apps = [app for app in apps if pattern.match(app)]
+            self.logging.info(f"Filtered applications: {filtered_apps}")
+            kroll_app = filtered_apps[0] if filtered_apps else None
+
+            if not kroll_app:
+                return sub_step_status, sub_step_message
+
+            manager = WinSoftwareManager(keyword=kroll_app, logger=self.logging)
+
+            try:
+                hwnd = manager.open_software()
+                manager.center_window(hwnd)
+                (starting_coors, win_width, win_height) = manager.get_window_geometry(hwnd)
+
+                self.kr_x, self.kr_y = starting_coors
+                self.kr_w, self.kr_h = [win_width, win_height]
+
+                self.ui_action.update_coors([self.kr_x, self.kr_y, self.kr_w, self.kr_h])
+                self.logging.info(f"Kroll window coordinates: {((self.kr_x, self.kr_y), (self.kr_w, self.kr_h))}")
+
+                sub_step_status = True
+                sub_step_message = ""
+                return sub_step_status, sub_step_message
+
+            except Exception:
+                return sub_step_status, sub_step_message
+
+        kroll_status, kroll_message = _open_kroll()
+        if not kroll_status:
+            return kroll_status, kroll_message
+
         step_status = False
         step_message = "not able to find kroll window, please open and login into kroll."
 
-        manager = WinSoftwareManager(keyword="", logger=self.logging)
-        apps = manager.get_all_titles()
-        pattern = re.compile(r'^\d+-.*')
-        filtered_apps = [app for app in apps if pattern.match(app)]
-        self.logging.info(f"Filtered applications: {filtered_apps}")
-        kroll_app = filtered_apps[0] if filtered_apps else None
-
-        if not kroll_app:
-            return step_status, step_message
-
-        manager = WinSoftwareManager(keyword=kroll_app, logger=self.logging)
-
-        try:
-            hwnd = manager.open_software()
-            manager.center_window(hwnd)
-            (starting_coors, win_width, win_height) = manager.get_window_geometry(hwnd)
-
-            self.kr_x, self.kr_y = starting_coors
-            self.kr_w, self.kr_h = [win_width, win_height]
-
-            self.ui_action.update_coors([self.kr_x, self.kr_y, self.kr_w, self.kr_h])
-            self.logging.info(f"Kroll window coordinates: {((self.kr_x, self.kr_y), (self.kr_w, self.kr_h))}")
-
-        except Exception:
-            return step_status, step_message
-
-        self.ui_action.alt_hotkey("x")
-        current_screen = self._get_current_screen(looking_for=["kroll_screen"])
-        if current_screen == "kroll_screen":
-            step_status = True
-            return step_status, ""
-
-        self.ui_action.sleep(1)
+        for _ in range(3):
+            self.ui_action.alt_hotkey("x")
+            current_screen = self._get_current_screen(looking_for=["kroll_screen"], retry=2)
+            if current_screen == "kroll_screen":
+                step_status = True
+                return step_status, ""
+            else:
+                _open_kroll()
 
         return step_status, step_message
 
@@ -134,7 +145,12 @@ class CollectInboundData:
         retry = self.default_retry
         inbound_documents = []
 
-        # 1. select inbound
+        # Check server status with retry
+        server_status = any(self._check_server_status() for _ in range(retry))
+        if not server_status:
+            return step_status, "", inbound_documents
+
+        # Select inbound in Alt+X page
         search_for = ["inbound docs"]
         look_in_grids = [2]
         search_result = self._find_words_positions(search_for, look_in_grids)
@@ -167,7 +183,37 @@ class CollectInboundData:
         for _ in range(3):      # 4 for other than pending (3)
             self.ui_action.action("tab")
 
+        search_for = ["inbound documents"]
+        look_in_grids = [1]
+        search_result = self._find_words_positions(search_for, look_in_grids)
+
+        for word in search_result:
+            if word["word"] in search_for and len(word["positions"]):
+                coordinate = word["positions"][0]["pos_details"]["coordinate"]
+                self.logging.info(f"Inbound Documents Coordinates: {coordinate}")
+                screenshot = self.ui_action.screenshot()
+                red_or_green, expanded_box = self._detect_green_or_red(screenshot, coordinate)
+                if red_or_green == "red":
+                    min_x, min_y, max_x, max_y = expanded_box
+                    min_x = int(min_x)
+                    min_y = int(min_y)
+                    max_x = int(max_x)
+                    max_y = int(max_y)
+                    cx = min_x + ((max_x - min_x) >> 1)  # integer midpoint
+                    cy = min_y + ((max_y - min_y) >> 1)
+                    cx += self.kr_x
+                    cy += self.kr_y + 5
+                    self.ui_action.click_at(cx, cy)
+                    self.ui_action.sleep(1)
+
+                break
+
+        # work item folder creation
+        os.makedirs(self.work_id_path, exist_ok=True)
+        self.logging.info(f"Created work item: {self.work_id_path}")
+
         number_of_docs = 0
+        doc_ix = 1
         while True:
             random_doc_name = f"{self._generate_random_name()}.pdf"
             current_doc_path = os.path.join(self.inbound_storage_folder, random_doc_name)
@@ -230,8 +276,26 @@ class CollectInboundData:
                     self.logging.info(f"Last 2 PDF files are identical. Removed the current PDF: {current_doc_path}")
                     break
 
-            self.logging.info(f"Saved document: {current_doc_path}")
-            inbound_documents.append(current_doc_path)
+            doc_saved = False
+            for _ in range(self.default_retry):
+                if os.path.exists(current_doc_path):
+                    doc_saved = True
+                    self.logging.info(f"Saved document: {current_doc_path}")
+                    break
+
+            if not doc_saved:
+                return step_status, "Document maybe too large, taking longer time to save!", inbound_documents
+
+            with OverlayLoader(
+                    "Processing Document on Server...", anchor="bottom-center", margin=28
+            ) as ui:
+                created_work_item = self._step3__create_work_item(doc_ix, current_doc_path)
+                if created_work_item:
+                    message = "Process completed! Document is a valid prescription"
+                else:
+                    message = "Process completed! Document is not a valid prescription"
+                ui.complete(message, delay_ms=2000)
+
             number_of_docs += 1
 
             search_for = ["inbound docs"]
@@ -247,10 +311,16 @@ class CollectInboundData:
                         inbound_screen = True
                         break
 
+            if created_work_item and self.delete_inbound:
+                self.ui_action.action('delete')
+                self.ui_action.action('y')
+
             if inbound_screen:
+                if self.inbound_count:
+                    if number_of_docs == self.inbound_count:
+                        break
+
                 self.ui_action.action("down")
-                # if number_of_docs == 1:
-                #     break
                 continue
 
             return step_status, "Unable to find upload inbound documents button again.", inbound_documents
@@ -258,260 +328,122 @@ class CollectInboundData:
         step_status = True
         return step_status, "", inbound_documents
 
-    def _step3__create_work_item(self, inbound_documents) -> tuple[bool, str, list, str]:
-        step_status = False
-        retry = self.default_retry
-        pres_documents = []
-        work_id = ""
+    def _step3__create_work_item(self, doc_ix, document_path) -> bool:
 
-        # Check server status with retry
-        server_status = any(self._check_server_status() for _ in range(retry))
-        if not server_status:
-            return (step_status,
-                    "Unable to connect to the server. If the issue persists, please contact support.",
-                    pres_documents, work_id)
+        extracted_data = self._extract_document_data(document_path)
+        medicines = extracted_data.get("Medicine-Details", [])
 
-        timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M")
-        work_id = f"WorkItem_{timestamp}"
-        work_id_path = os.path.join(self.work_storage_folder, work_id)
-        os.makedirs(work_id_path, exist_ok=True)
-        self.logging.info(f"Created work item: {work_id_path}")
+        if len(medicines):
+            document_full_name = os.path.split(document_path)[-1]
 
-        doc_ix = 1
-        for document_path in inbound_documents:
-            extracted_data = self._extract_document_data(document_path)
-            medicines = extracted_data.get("Medicine-Details", [])
+            if self.unsecured:
+                # ── Unencrypted flow ────────────────────────────────────────────
+                document_folder = os.path.join(self.work_id_path, document_full_name)
+                os.makedirs(document_folder, exist_ok=True)
 
-            if len(medicines):
-                document_full_name = os.path.split(document_path)[-1]
+                sample_path = os.path.join(document_folder, document_full_name)
+                extracted_path = os.path.join(document_folder, "extraction.json")
+                prescription_path = os.path.join(document_folder, "prescription.json")
+                pdf_path = os.path.join(document_folder, "sample.pdf")
 
-                if self.unsecured:
-                    # ── Unencrypted flow ────────────────────────────────────────────
-                    document_folder = os.path.join(work_id_path, document_full_name)
-                    os.makedirs(document_folder, exist_ok=True)
+                shutil.copy(document_path, sample_path)
 
-                    sample_path = os.path.join(document_folder, document_full_name)
-                    extracted_path = os.path.join(document_folder, "extraction.json")
-                    prescription_path = os.path.join(document_folder, "prescription.json")
-                    pdf_path = os.path.join(document_folder, "sample.pdf")
+                # Save embedded PDF (if present) and remove it from JSON payload
+                pdf_base64 = extracted_data.pop("PDF", "").strip()
+                if pdf_base64:
+                    with open(pdf_path, "wb") as pdf_file:
+                        pdf_file.write(base64.b64decode(pdf_base64))
 
-                    shutil.copy(document_path, sample_path)
+                with open(extracted_path, "w", encoding="utf-8") as fd:
+                    json.dump(extracted_data, fd, indent=4, ensure_ascii=False)
 
-                    # Save embedded PDF (if present) and remove it from JSON payload
-                    pdf_base64 = extracted_data.pop("PDF", "").strip()
-                    if pdf_base64:
-                        with open(pdf_path, "wb") as pdf_file:
-                            pdf_file.write(base64.b64decode(pdf_base64))
+                # Prescription is identical content to extraction in this flow
+                shutil.copyfile(extracted_path, prescription_path)
 
-                    with open(extracted_path, "w", encoding="utf-8") as fd:
-                        json.dump(extracted_data, fd, indent=4, ensure_ascii=False)
-
-                    # Prescription is identical content to extraction in this flow
-                    shutil.copyfile(extracted_path, prescription_path)
-
-                else:
-                    # ── Encrypted flow (batch via files-encryption) ────────────────
-                    # Folder is named with .enc (to match your existing layout)
-                    enc_folder_name = document_full_name + ".enc"
-                    document_folder = os.path.join(work_id_path, enc_folder_name)
-                    os.makedirs(document_folder, exist_ok=True)
-
-                    # Final ciphertext file paths
-                    sample_path = os.path.join(document_folder, enc_folder_name)  # original sample → *.enc
-                    extracted_path = os.path.join(document_folder, "extraction.json.enc")
-                    prescription_path = os.path.join(document_folder, "prescription.json.enc")
-                    pdf_enc_path = os.path.join(document_folder, "sample.pdf.enc")
-
-                    # Build one payload for all encryptables for THIS document
-                    files_payload = []
-                    target_map = {}  # input filename -> final output path
-
-                    with ExitStack() as stack:
-                        # 1) Original inbound doc (use its original basename as "filename")
-                        orig_name = os.path.basename(document_path)
-                        tmp_fd, tmp_sample = tempfile.mkstemp(suffix=os.path.splitext(orig_name)[1] or ".bin")
-                        stack.callback(os.unlink, tmp_sample)
-                        with os.fdopen(tmp_fd, "wb") as tmp_out, open(document_path, "rb") as src:
-                            shutil.copyfileobj(src, tmp_out)
-
-                        fs = open(tmp_sample, "rb")
-                        stack.callback(fs.close)
-                        files_payload.append(("files", (orig_name, fs, "application/octet-stream")))
-                        target_map[orig_name] = sample_path  # will write as orig_name.enc
-
-                        # 2) Embedded PDF from extraction (if present)
-                        pdf_b64 = extracted_data.pop("PDF", "").strip()
-                        if pdf_b64:
-                            tmp_fd, tmp_pdf = tempfile.mkstemp(suffix=".pdf")
-                            stack.callback(os.unlink, tmp_pdf)
-                            with os.fdopen(tmp_fd, "wb") as tmp_pdf_f:
-                                tmp_pdf_f.write(base64.b64decode(pdf_b64))
-
-                            fs_pdf = open(tmp_pdf, "rb");
-                            stack.callback(fs_pdf.close)
-                            files_payload.append(("files", ("sample.pdf", fs_pdf, "application/pdf")))
-                            target_map["sample.pdf"] = pdf_enc_path
-
-                        # 3) Extraction JSON (also used for prescription)
-                        tmp_fd, tmp_json = tempfile.mkstemp(suffix=".json")
-                        stack.callback(os.unlink, tmp_json)
-                        with os.fdopen(tmp_fd, "w", encoding="utf-8") as tmp_json_f:
-                            json.dump(extracted_data, tmp_json_f, indent=4, ensure_ascii=False)
-
-                        fs_json = open(tmp_json, "rb")
-                        stack.callback(fs_json.close)
-                        files_payload.append(("files", ("extraction.json", fs_json, "application/json")))
-                        target_map["extraction.json"] = extracted_path  # we'll duplicate to prescription later
-
-                        # 4) Call batch encryption once
-                        resp = requests.post(ENCRYPT_ENDPOINT, files=files_payload, timeout=60)
-                        resp.raise_for_status()
-                        items = resp.json() or []
-
-                    # Decode and write ciphertexts
-                    # API returns [{"filename": <name>, "encrypted": <base64>}, ...]
-                    # Save each to its mapped *.enc path
-                    name_to_blob = {it["filename"]: it["encrypted"] for it in items if
-                                    "filename" in it and "encrypted" in it}
-
-                    # Ensure output directory exists (already created above)
-                    for in_name, out_path in target_map.items():
-                        b64 = name_to_blob.get(in_name, "")
-                        if not b64:
-                            raise ValueError(f"Encryption API missing item for {in_name}")
-                        with open(out_path, "wb") as f:
-                            f.write(base64.b64decode(b64))
-
-                    # Prescription JSON ciphertext is identical to extraction.json.enc
-                    shutil.copyfile(extracted_path, prescription_path)
-
-                pres_documents.append(sample_path)
-                self.logging.info(f"Inbound Document #{doc_ix} moved to work item.")
             else:
-                self.logging.info(f"Inbound Document #{doc_ix} is not valid prescription.")
+                # ── Encrypted flow (batch via files-encryption) ────────────────
+                # Folder is named with .enc (to match your existing layout)
+                enc_folder_name = document_full_name + ".enc"
+                document_folder = os.path.join(self.work_id_path, enc_folder_name)
+                os.makedirs(document_folder, exist_ok=True)
 
-            doc_ix += 1
-            os.remove(document_path)
+                # Final ciphertext file paths
+                sample_path = os.path.join(document_folder, enc_folder_name)  # original sample → *.enc
+                extracted_path = os.path.join(document_folder, "extraction.json.enc")
+                prescription_path = os.path.join(document_folder, "prescription.json.enc")
+                pdf_enc_path = os.path.join(document_folder, "sample.pdf.enc")
 
-        if not len(pres_documents):
-            shutil.rmtree(work_id_path)
-            return step_status, "No prescription found in this inbound batch.", inbound_documents, work_id
+                # Build one payload for all encryptables for THIS document
+                files_payload = []
+                target_map = {}  # input filename -> final output path
 
-        step_status = True
-        return step_status, "", pres_documents, work_id
+                with ExitStack() as stack:
+                    # 1) Original inbound doc (use its original basename as "filename")
+                    orig_name = os.path.basename(document_path)
+                    tmp_fd, tmp_sample = tempfile.mkstemp(suffix=os.path.splitext(orig_name)[1] or ".bin")
+                    stack.callback(os.unlink, tmp_sample)
+                    with os.fdopen(tmp_fd, "wb") as tmp_out, open(document_path, "rb") as src:
+                        shutil.copyfileobj(src, tmp_out)
 
-    def _step3__create_work_item_old(self, inbound_documents) -> tuple[bool, str, list, str]:
-        step_status = False
-        retry = self.default_retry
-        pres_documents = []
-        work_id = ""
+                    fs = open(tmp_sample, "rb")
+                    stack.callback(fs.close)
+                    files_payload.append(("files", (orig_name, fs, "application/octet-stream")))
+                    target_map[orig_name] = sample_path  # will write as orig_name.enc
 
-        server_status = False
-        for _ in range(retry):
-            server_status = self._check_server_status()
-            if server_status:
-                break
+                    # 2) Embedded PDF from extraction (if present)
+                    pdf_b64 = extracted_data.pop("PDF", "").strip()
+                    if pdf_b64:
+                        tmp_fd, tmp_pdf = tempfile.mkstemp(suffix=".pdf")
+                        stack.callback(os.unlink, tmp_pdf)
+                        with os.fdopen(tmp_fd, "wb") as tmp_pdf_f:
+                            tmp_pdf_f.write(base64.b64decode(pdf_b64))
 
-        if not server_status:
-            return (step_status, "Unable to connect to the server. If the issue persists, please contact support.",
-                    pres_documents, work_id)
+                        fs_pdf = open(tmp_pdf, "rb")
+                        stack.callback(fs_pdf.close)
+                        files_payload.append(("files", ("sample.pdf", fs_pdf, "application/pdf")))
+                        target_map["sample.pdf"] = pdf_enc_path
 
-        timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M")
-        work_id = f"WorkItem_{timestamp}"
-        work_id_path = os.path.join(self.work_storage_folder, work_id)
-        os.makedirs(work_id_path, exist_ok=True)
-        self.logging.info(f"Created work item: {work_id_path}")
+                    # 3) Extraction JSON (also used for prescription)
+                    tmp_fd, tmp_json = tempfile.mkstemp(suffix=".json")
+                    stack.callback(os.unlink, tmp_json)
+                    with os.fdopen(tmp_fd, "w", encoding="utf-8") as tmp_json_f:
+                        json.dump(extracted_data, tmp_json_f, indent=4, ensure_ascii=False)
 
-        doc_ix = 1
-        for document_path in inbound_documents:
+                    fs_json = open(tmp_json, "rb")
+                    stack.callback(fs_json.close)
+                    files_payload.append(("files", ("extraction.json", fs_json, "application/json")))
+                    target_map["extraction.json"] = extracted_path  # we'll duplicate to prescription later
 
-            extracted_data = self._extract_document_data(document_path)
-            medicines = extracted_data.get("Medicine-Details", [])
+                    # 4) Call batch encryption once
+                    resp = requests.post(ENCRYPT_ENDPOINT, files=files_payload, timeout=60)
+                    resp.raise_for_status()
+                    items = resp.json() or []
 
-            if len(medicines):
-                document_full_name = os.path.split(document_path)[-1]
+                # Decode and write ciphertexts
+                # API returns [{"filename": <name>, "encrypted": <base64>}, ...]
+                # Save each to its mapped *.enc path
+                name_to_blob = {it["filename"]: it["encrypted"] for it in items if
+                                "filename" in it and "encrypted" in it}
 
-                if self.unsecured:
-                    document_folder = os.path.join(work_id_path, document_full_name)
-                    os.makedirs(document_folder, exist_ok=True)
+                # Ensure output directory exists (already created above)
+                for in_name, out_path in target_map.items():
+                    b64 = name_to_blob.get(in_name, "")
+                    if not b64:
+                        raise ValueError(f"Encryption API missing item for {in_name}")
+                    with open(out_path, "wb") as f:
+                        f.write(base64.b64decode(b64))
 
-                    sample_path = os.path.join(document_folder, document_full_name)
-                    extracted_path = os.path.join(document_folder, "extraction.json")
-                    prescription_path = os.path.join(document_folder, "prescription.json")
-                    pdf_path = os.path.join(document_folder, "sample.pdf")
+                # Prescription JSON ciphertext is identical to extraction.json.enc
+                shutil.copyfile(extracted_path, prescription_path)
 
-                    # move original sample
-                    shutil.copy(document_path, sample_path)
+            self.logging.info(f"Inbound Document #{doc_ix} moved to work item.")
+        else:
+            self.logging.info(f"Inbound Document #{doc_ix} is not valid prescription.")
+            return False
 
-                    # save pdf version of sample from extraction
-                    if "PDF" in extracted_data.keys():
-                        pdf_base64 = extracted_data.get("PDF", "").strip()
-                        if len(pdf_base64):
-                            pdf_data = base64.b64decode(pdf_base64)
+        os.remove(document_path)
 
-                            with open(pdf_path, 'wb') as pdf_file:
-                                pdf_file.write(pdf_data)
-
-                        extracted_data.pop("PDF", None)
-
-                    # save extracted data in json format
-                    with open(extracted_path, "w") as fd:
-                        json.dump(extracted_data, fd, indent=4)
-
-                    # save extracted data in json format as prescription data
-                    with open(prescription_path, "w") as fd:
-                        json.dump(extracted_data, fd, indent=4)
-
-                else:
-                    document_full_name += ".enc"
-                    document_folder = os.path.join(work_id_path, document_full_name)
-                    os.makedirs(document_folder, exist_ok=True)
-
-                    sample_path = os.path.join(document_folder, document_full_name)
-                    extracted_path = os.path.join(document_folder, "extraction.json.enc")
-                    prescription_path = os.path.join(document_folder, "prescription.json.enc")
-                    pdf_enc_path = os.path.join(document_folder, "sample.pdf.enc")
-
-                    with ExitStack() as stack:
-                        # 1️⃣ handle original sample PDF → encrypt → store as .enc
-                        tmp_fd, tmp_sample = tempfile.mkstemp(suffix=".pdf")
-                        stack.callback(os.unlink, tmp_sample)
-                        with os.fdopen(tmp_fd, "wb") as tmp_out, open(document_path, "rb") as src:
-                            shutil.copyfileobj(src, tmp_out)
-                        self._encrypt_temp_and_save(tmp_sample, sample_path, document_full_name, "application/pdf")
-
-                        # 2️⃣ pull PDF inside JSON extraction and encrypt (if present)
-                        pdf_base64 = extracted_data.pop("PDF", "").strip()
-                        if pdf_base64:
-                            tmp_fd, tmp_pdf = tempfile.mkstemp(suffix=".pdf")
-                            stack.callback(os.unlink, tmp_pdf)
-                            with os.fdopen(tmp_fd, "wb") as tmp_pdf_f:
-                                tmp_pdf_f.write(base64.b64decode(pdf_base64))
-                            self._encrypt_temp_and_save(tmp_pdf, pdf_enc_path, "sample.pdf", "application/pdf")
-
-                        # 3️⃣ save extracted_data & prescription JSONs → encrypt
-                        tmp_fd, tmp_json = tempfile.mkstemp(suffix=".json")
-                        stack.callback(os.unlink, tmp_json)
-                        with os.fdopen(tmp_fd, "w", encoding="utf-8") as tmp_json_f:
-                            json.dump(extracted_data, tmp_json_f, indent=4, ensure_ascii=False)
-
-                        self._encrypt_temp_and_save(tmp_json, extracted_path, "extraction.json", "application/json")
-                        shutil.copyfile(extracted_path, prescription_path)  # ciphertext identical
-
-                pres_documents.append(sample_path)
-                self.logging.info(f"Inbound Document #{doc_ix} moved to work item.")
-            else:
-                self.logging.info(f"Inbound Document #{doc_ix} is not valid prescription.")
-
-            doc_ix += 1
-            os.remove(document_path)
-
-        if not len(pres_documents):
-            shutil.rmtree(work_id_path)
-            return step_status, "No prescription found in this inbound batch.", inbound_documents, work_id
-
-        step_status = True
-        return step_status, "", pres_documents, work_id
+        return True
 
     @staticmethod
     def _encrypt_temp_and_save_old(tmp_path: str, final_path: str, filename: str, mime: str) -> None:
@@ -586,6 +518,75 @@ class CollectInboundData:
 
         return screen_name
 
+    def _detect_green_or_red(self, img, coordinate, smin=80, vmin=60,
+                            green_deg_tol=22, red_deg_tol=16, expand_times=0.5):
+        """
+        Detect if the expanded region contains green or red pixels (never both).
+        - img: PIL.Image (screenshot)
+        - coordinate: [L, T, R, B]
+        - smin, vmin: min saturation/value (0..255) for valid color
+        - *_deg_tol: hue tolerance in degrees
+        - expand_times: multiplier for downward expansion
+        Returns: ("green" | "red" | "none"), expanded_box
+        """
+
+        """
+            Detect if the expanded region contains green or red pixels (never both).
+
+            Args:
+                img: PIL.Image (screenshot)
+                coordinate: [min_x, min_y, max_x, max_y]
+                smin, vmin: min saturation/value (0..255) for valid color
+                *_deg_tol: hue tolerance in degrees
+                expand_times: multiplier for downward expansion
+
+            Returns:
+                ("green" | "red" | "none"), expanded_box
+            """
+
+        def deg2h(deg):
+            return int(round((deg % 360) * 255 / 360.0))
+
+        def has_pixels(mask):
+            return mask.getbbox() is not None
+
+        # Expand downward by factor
+        min_x, min_y, max_x, max_y = coordinate
+
+        height = max(1, max_y - min_y)
+        img_w, img_h = img.size
+        new_max_y = min(max_y + expand_times * height, img_h)
+        expanded_box = (max(0, min_x), max(0, min_y), min(img_w, max_x), new_max_y)
+        # cropped_img = img.crop(expanded_box)
+        # cropped_img.show()
+
+        # Crop & convert to HSV
+        Hc, S, V = img.crop(expanded_box).convert("HSV").split()
+        smin, vmin = int(smin), int(vmin)
+
+        # Green detection
+        GREEN_C, GREEN_T = deg2h(120), deg2h(green_deg_tol)
+        green_mask = ImageMath.eval(
+            "( (abs(h - gc) <= gt) & (s >= smin) & (v >= vmin) ) * 255",
+            h=Hc, s=S, v=V, gc=GREEN_C, gt=GREEN_T, smin=smin, vmin=vmin
+        ).convert("L")
+        if has_pixels(green_mask):
+            self.logging.info("Green pixels detected in expanded region.")
+            return "green", expanded_box
+
+        # Red detection (wraparound)
+        RED_T = deg2h(red_deg_tol)
+        red_mask = ImageMath.eval(
+            "(((h <= rt) | (h >= (255 - rt))) & (s >= smin) & (v >= vmin)) * 255",
+            h=Hc, s=S, v=V, rt=RED_T, smin=smin, vmin=vmin
+        ).convert("L")
+        if has_pixels(red_mask):
+            self.logging.info("Red pixels detected in expanded region.")
+            return "red", expanded_box
+
+        self.logging.info("No red or green pixels detected in expanded region.")
+        return "none", expanded_box
+
     def _return_response(self, message: str | Exception, return_type: str = "error", alt_key=True) -> dict:
 
         error_details = {}
@@ -620,7 +621,7 @@ class CollectInboundData:
         }
 
         if return_type == "error":
-            print(f"error: Unable to collect inbound documents! Error: {message}")
+            print(f"error: Unable to collect inbound documents! Error - {message}")
             sys.exit(1)
 
         return response

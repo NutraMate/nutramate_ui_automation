@@ -1,3 +1,4 @@
+import ctypes
 import win32gui
 import win32con
 import win32api
@@ -126,3 +127,57 @@ class WinSoftwareManager:
         self.logger.info(f"[WinManager] Step 3 - Collect Coordinates: ({left}, {top}), {(width, height)}")
 
         return (left, top), width, height
+
+    def check_screen_settings(self, required_res=(1920, 1080), required_scaling=125):
+        """
+        Checks primary display settings on Windows and prints a message if they
+        are not 1920x1080 at 125% scaling.
+
+        Returns:
+            (ok: bool, info: dict) -> ok is True if settings match, else False.
+                                      info = {"width": int, "height": int, "scaling_percent": int}
+        """
+        # Ensure we're on Windows / have user32
+        try:
+            user32 = ctypes.windll.user32
+        except AttributeError:
+            self.logger.info("This check currently supports Windows only.")
+            return False, None
+
+        # Try to be DPI aware so we get physical pixels
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(2)  # Per-monitor DPI aware
+        except Exception:
+            try:
+                user32.SetProcessDPIAware()  # System DPI aware
+            except Exception:
+                pass  # Best effort on older systems
+
+        # Get primary screen resolution in pixels
+        width = user32.GetSystemMetrics(0)      # SM_CXSCREEN
+        height = user32.GetSystemMetrics(1)     # SM_CYSCREEN
+
+        # Get system DPI -> scaling% (96 DPI = 100%)
+        LOGPIXELSX = 88
+        try:
+            get_dpi_for_system = user32.GetDpiForSystem
+            get_dpi_for_system.restype = ctypes.c_uint
+            dpi = get_dpi_for_system()
+        except AttributeError:
+            hdc = user32.GetDC(0)
+            dpi = ctypes.windll.gdi32.GetDeviceCaps(hdc, LOGPIXELSX)
+            user32.ReleaseDC(0, hdc)
+
+        scaling_percent = int(round(dpi / 96 * 100))
+
+        ok = (width, height) == required_res and scaling_percent == required_scaling
+        if not ok:
+            req_w, req_h = required_res
+            message = f"Current Screen - {width}x{height} at {scaling_percent}% scaling."
+            message += f" Please update screen resolution to {req_w}x{req_h} and scaling to {required_scaling}%."
+        else:
+            message = f"Screen resolution and scaling are correctly set: {width}x{height} at {scaling_percent}%."
+
+        self.logger.info(message)
+
+        return ok, message

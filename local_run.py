@@ -40,36 +40,57 @@ def upload_prescription(prescription_folder, start_over=True):
     return process_instance.execute()
 
 
-def collect_inbound_data(inbound_storage=None, work_storage=None, unsecured=False):
+def collect_inbound_data(
+    inbound_storage=None,
+    work_storage=None,
+    unsecured=False,
+    delete_inbound=False,
+    inbound_count=None
+):
     """
     Collect inbound data from storage locations.
 
     Args:
-        inbound_storage (str): Path to inbound storage directory
-        work_storage (str): Path to work storage directory
-        unsecured (bool):
+        inbound_storage (str, optional): Path to inbound storage directory.
+            Defaults to APPDATA/NutraMate/inbound_storage if not provided.
+        work_storage (str, optional): Path to work storage directory.
+            Defaults to APPDATA/NutraMate/storage if not provided.
+        unsecured (bool, optional): If True, use unsecured processing.
+            Default is False (secured).
+        delete_inbound (bool, optional): If True, delete inbound files after processing.
+            Default is False.
+        inbound_count (int, optional): Number of inbound files to process (positive integer).
+            Default is None (process all).
 
     Returns:
-        Result from the data collection process
+        Any: Result from the data collection process.
     """
+    # Set default paths if not provided
     if not inbound_storage or not work_storage:
         base_dir = os.path.join(os.environ.get('APPDATA'), "NutraMate")
-        inbound_storage = os.path.join(base_dir, "inbound_storage")
-        work_storage = os.path.join(base_dir, "storage")
+        inbound_storage = inbound_storage or os.path.join(base_dir, "inbound_storage")
+        work_storage = work_storage or os.path.join(base_dir, "storage")
 
     inbound_storage = Path(inbound_storage)
     work_storage = Path(work_storage)
 
+    # Ensure directories exist
     if not inbound_storage.exists():
         inbound_storage.mkdir(parents=True, exist_ok=True)
         print(f"Created inbound storage directory: {inbound_storage}")
-        # raise FileNotFoundError(f"Inbound storage directory not found: {inbound_storage}")
 
     if not work_storage.exists():
         work_storage.mkdir(parents=True, exist_ok=True)
         print(f"Created work storage directory: {work_storage}")
 
-    inbound = CollectInboundData(str(inbound_storage), str(work_storage), unsecured)
+    # Pass new params to your collection logic
+    inbound = CollectInboundData(
+        str(inbound_storage),
+        str(work_storage),
+        unsecured=unsecured,
+        delete_inbound=delete_inbound,
+        inbound_count=inbound_count
+    )
     return inbound.execute()
 
 
@@ -111,18 +132,27 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-  # Upload single prescription
-  python local_run.py upload --folder /path/to/prescription/folder
+    # Upload single prescription
+    python local_run.py upload --folder /path/to/prescription/folder
 
-  # Process batch of prescriptions
-  python local_run.py batch --folder /path/to/base/folder
+    # Process batch of prescriptions
+    python local_run.py batch --folder /path/to/base/folder
 
-  # Collect inbound data
-  python local_run.py collect
-
-  # Collect inbound data with custom paths
-  python local_run.py collect --inbound /path/to/inbound --work /path/to/work
-        """
+    # Collect inbound data
+    python local_run.py collect
+    
+    # Collect inbound data with custom paths
+    python local_run.py collect --inbound /path/to/inbound --work /path/to/work
+    
+    # Collect inbound data and delete inbound files after processing
+    python local_run.py collect --delete-inbound
+    
+    # Collect inbound data with limit on number of files
+    python local_run.py collect --inbound-count 5
+    
+    # Example with all options
+    python local_run.py collect --inbound /path/to/inbound --work /path/to/work --delete-inbound --inbound-count 10 --no-secure
+"""
     )
 
     subparsers = parser.add_subparsers(dest='action', help='Available actions')
@@ -169,6 +199,20 @@ Examples:
         dest='unsecured',
         help='Use unsecured processing (default is secured)'
     )
+    collect_parser.add_argument(
+        '--delete-inbound',
+        action='store_true',
+        default=False,
+        help='Delete inbound files after processing (default: False)'
+    )
+    collect_parser.add_argument(
+        '--inbound-count',
+        type=int,
+        default=None,
+        choices=range(1, 10 ** 9),
+        metavar='N',
+        help='Number of inbound files to process (positive integer, default: all)'
+    )
 
     args = parser.parse_args()
 
@@ -188,7 +232,12 @@ Examples:
 
         elif args.action == 'collect':
             unsecured = args.unsecured
-            result = collect_inbound_data(args.inbound, args.work, unsecured)
+            delete_inbound = args.delete_inbound
+            inbound_count = args.inbound_count
+            print(f"Unsecured: {unsecured}")
+            print(f"Delete inbound: {delete_inbound}")
+            print(f"Inbound count: {inbound_count}")
+            result = collect_inbound_data(args.inbound, args.work, unsecured, delete_inbound, inbound_count)
             print(f"{result['info']}")
 
     except Exception as e:

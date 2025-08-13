@@ -43,7 +43,7 @@ def run_uploader(exe_path: str | Path,
         Seconds to wait before raising `subprocess.TimeoutExpired`.
     """
     cmd = [sys.executable, str(exe_path), "upload", "--folder", str(folder_path)]
-    # cmd = [sys.executable, str(exe_path), "collect"]
+    # cmd = [sys.executable, str(exe_path), "collect", "--inbound-count", "2"]
            # "--inbound", str(r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\inbound"),
            # "--work", str(r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage")
            # ]

@@ -31,6 +31,7 @@ class Logger:
         log_path = os.path.split(self.log_path)[0]
 
         if log_path.endswith(".enc"):
+            log_file_path = self.log_path+".enc"
             with ExitStack() as stack:
                 # 1️⃣  Create temp file and dump plaintext log lines
                 tmp_fd, tmp_log_path = tempfile.mkstemp(suffix=".log")
@@ -57,13 +58,13 @@ class Logger:
                     raise ValueError("Encryption API did not return expected data.")
 
                 # 3️⃣  Decode Base64 and save ciphertext to final path
-                final_path = Path(self.log_path).expanduser()
+                final_path = Path(log_file_path).expanduser()
                 final_path.parent.mkdir(parents=True, exist_ok=True)
                 with open(final_path, "wb") as out_f:
                     out_f.write(base64.b64decode(resp_data[0]["encrypted"]))
 
             # 4️⃣  Report success
-            self.info(f"Encrypted logs saved to {self.log_path}")
+            self.info(f"Encrypted logs saved to {log_file_path}")
 
         else:
             with open(self.log_path, "w", encoding="utf-8") as log_file:

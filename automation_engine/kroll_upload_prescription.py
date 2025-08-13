@@ -127,6 +127,10 @@ class KrollUploadPrescription:
 
             # Step 5: Iterate over drugs and update drug data
             def get_current_rx():
+                current_screen = self._get_current_screen(looking_for=["drop_off"])
+                if current_screen != "drop_off":
+                    return None
+
                 search_for_ = ["rx is"]
                 result = self._find_words_positions(search_for_, right_node=1)
 
@@ -157,7 +161,7 @@ class KrollUploadPrescription:
                     self.automation_flow["step_5"][drug_key] = drug_flow_format
 
             curr_rx = None
-            for _ in range(self.default_retry):
+            for _ in range(2):
                 curr_rx = get_current_rx()
                 if curr_rx:
                     break
@@ -211,6 +215,21 @@ class KrollUploadPrescription:
                 # self.ui_action.move_cursor_at(px, py)
                 self.ui_action.click_at(px, py)
 
+                self.ui_action.sleep(1)
+
+                search_for = ["are you sure?"]
+                look_in_grids = [1]
+                search_result = self._find_words_positions(search_for, look_in_grids)
+                search_set = set(search_for)
+
+                for w in search_result:
+                    if w.get("word") in search_set and w.get("positions"):
+                        message = f"A refill/copy to new todo item already exists for this Rx"
+                        self.logging.info(message)
+                        self.ui_action.action("left")
+                        self.ui_action.action("space")
+                        self.ui_action.sleep(1)
+
             process_end_time = time.time() - process_start_time
             self.logging.info(f"Process completed in {process_end_time} seconds.")
             self.automation_flow["doc_status"] = True
@@ -222,10 +241,12 @@ class KrollUploadPrescription:
 
     def _step1__open_kroll_window(self) -> tuple[bool, str]:
         def _open_kroll():
-            sub_step_status = False
-            sub_step_message = "not able to find kroll window, please open and login into kroll."
-
             manager = WinSoftwareManager(keyword="", logger=self.logging)
+
+            sub_step_status, sub_step_message = manager.check_screen_settings()
+            if not sub_step_status:
+                return sub_step_status, sub_step_message
+
             apps = manager.get_all_titles()
             pattern = re.compile(r'^\d+-.*')
             filtered_apps = [app for app in apps if pattern.match(app)]
@@ -260,12 +281,12 @@ class KrollUploadPrescription:
             return kroll_status, kroll_message
 
         step_status = False
-        step_message = kroll_message
+        step_message = "not able to find kroll window, please open and login into kroll."
 
         if self.start_over:
-            for _ in range(self.default_retry):
+            for _ in range(3):
                 self.ui_action.alt_hotkey("x")
-                current_screen = self._get_current_screen(looking_for=["kroll_screen"])
+                current_screen = self._get_current_screen(looking_for=["kroll_screen"], retry=2)
                 if current_screen == "kroll_screen":
                     step_status = True
                     return step_status, ""
@@ -648,26 +669,28 @@ class KrollUploadPrescription:
                 self.ui_action.click_at(px, py)
                 self.ui_action.sleep(1)
 
-        # select pack size if needed
-        pack_size = 0
-        if rx_data.get("Disp_In_Pack_Size", False):
-            sub_step_status, sub_step_message = self._select_rx(rx_data)
-            if not sub_step_status:
-                return sub_step_status, sub_step_message
-
-            sub_step_status, sub_step_message, pack_size = self._get_rx_pack_size()
-            if not sub_step_status:
-                return sub_step_status, sub_step_message
-
-            self.logging.info(f"Pack Size: {pack_size}")
-
         # select existed rx
         sub_step_status, sub_step_message, existed_rx = self._select_existed_rx(rx_data)
         if not sub_step_status:
             return sub_step_status, sub_step_message
         self.logging.info(f"Existed RX: {existed_rx}")
-        if existed_rx:
 
+        # check for RX already copied
+        search_for = ["a refill/copy to new todo item already exists for this rx"]
+        look_in_grids = [1, 2]
+        search_result = self._find_words_positions(search_for, look_in_grids)
+        search_set = set(search_for)
+
+        for w in search_result:
+            if w.get("word") in search_set and w.get("positions"):
+                step_status = False
+                step_message = f"{rx_data['BrandName']} - A refill/copy to new todo item already exists for this Rx"
+                self.ui_action.action("space")
+                self.logging.info(step_message)
+
+                return step_status, step_message
+
+        if existed_rx:
             doc_similarity = 0.00
             if "Doctor" in existed_rx:
                 existed_doctor = existed_rx["Doctor"]
@@ -682,7 +705,7 @@ class KrollUploadPrescription:
                 self._step3__select_doctor()
 
         # select new rx
-        sub_step_status, sub_step_message = self._select_rx(rx_data, existed_rx)
+        sub_step_status, sub_step_message, pack_size = self._select_rx(rx_data, existed_rx)
         if not sub_step_status:
             return sub_step_status, sub_step_message
 
@@ -699,32 +722,11 @@ class KrollUploadPrescription:
         step_status = True
         return step_status, ""
 
-    def _select_rx(self, rx_data: dict, existed_rx: dict = None) -> tuple[bool, str]:
+    def _select_rx(self, rx_data: dict, existed_rx: dict = None) -> tuple[bool, str, float]:
         step_status = False
         step_message = ""
         drop_off_screen = False
         rx_inactive = False
-        existed_drug_db = {}
-        new_drug_db = {}
-
-        if existed_rx:
-            existed_drug_din = existed_rx["DIN"]
-            existed_drug_db = self.fetch_drug_record(din=existed_drug_din)
-            self.logging.info(f"Existed Drug from DB using DIN ({existed_drug_din}): {existed_drug_db}")
-
-            # get drug form info also
-
-            if existed_drug_db:
-                rx_strength = rx_data.get("Strength", "")
-                existed_rx_strength = self._keep_from_first_digit(existed_drug_db["Strength"])
-                strength_similarity = self._words_similarity(existed_rx_strength, rx_strength, "Strength")
-
-                if strength_similarity < 0.7:
-                    new_drug_db = self.fetch_drug_record(
-                        company=existed_drug_db["Company"], brand=existed_drug_db["Product"], strength=rx_strength
-                    )
-
-        self.logging.info(f"New Drug from DB: {new_drug_db}")
 
         select_type_get = rx_data.get("SelectBy", "patient").lower()
         if "patient" in select_type_get:
@@ -736,18 +738,51 @@ class KrollUploadPrescription:
 
         self.logging.info(f"SelectBy Selected `{select_type_get}`, using operation: {select_type}")
 
-        # if there is requirement of new drug search it
-        rx_din_search = new_drug_db.get("Product", "")  # DIN -> Product till form is not confirmed
-        if len(rx_din_search):
-            step_status, step_message, drop_off_screen, rx_inactive = self._search_rx(
-                rx_din_search, rx_data, search_method=select_type
-            )
-            if step_status:
-                self.logging.info(f"Searched RX using DIN - {rx_din_search}")
+        existed_drug_db = {}
+        new_drug_db = {}
+        if existed_rx:
+            existed_drug_din = existed_rx["DIN"]
+            drug_db = self.fetch_drug_record(din=existed_drug_din)
+            self.logging.info(f"Existed Drug from DB using DIN ({existed_drug_din}): {drug_db}")
 
-        elif existed_drug_db:
-            step_status = True
-            drop_off_screen = True
+            # get drug form info also
+            if drug_db.get("DIN", None):
+                existed_drug_db = drug_db
+                rx_strength = rx_data.get("Strength", "")
+                existed_rx_strength = self._keep_from_first_digit(existed_drug_db["Strength"])
+                strength_similarity = self._words_similarity(existed_rx_strength, rx_strength, "Strength")
+
+                if strength_similarity < 0.7:
+                    new_drug_db = self.fetch_drug_record(
+                        company=existed_drug_db["Company"], brand=existed_drug_db["Product"], strength=rx_strength
+                    )
+                else:
+                    step_status = True
+                    drop_off_screen = True
+
+        self.logging.info(f"New Drug from DB: {new_drug_db}")
+
+        if not existed_drug_db:
+            rx_strength = rx_data.get("Strength", "")
+            current_rx_strength = self._keep_from_first_digit(existed_rx["BrandName"])
+            strength_similarity = self._words_similarity(current_rx_strength, rx_strength, "Strength")
+            if strength_similarity > 0.5:  # correct it to less than 0.5
+                step_status = True
+                drop_off_screen = True
+
+        # else:
+            # Commenting DIN Search, require form validation to use
+            # rx_din_search = new_drug_db.get("DIN", "")  # DIN -> Product till form is not confirmed
+            # if len(rx_din_search):
+            #     step_status, step_message, drop_off_screen, rx_inactive = self._search_rx(
+            #         rx_din_search, rx_data, search_method=select_type
+            #     )
+            #     if step_status:
+            #         self.logging.info(f"Searched RX using DIN - {rx_din_search}")
+            #
+            # elif existed_drug_db:
+            #     step_status = True
+            #     drop_off_screen = True
 
         # if unable to search
         substitution_allowed = rx_data.get("SubstitutionAllowed", True)
@@ -770,7 +805,18 @@ class KrollUploadPrescription:
             drop_off_error = (f"Something went wrong; not on the drop-off screen. Try again. "
                               f"If it still occurs, contact support.")
             self.logging.error(drop_off_error)
-            return step_status, drop_off_error
+            return step_status, drop_off_error, 0
+
+        search_for = ["select an option", "product is available"]
+        look_in_grids = [1, 2]
+        search_result = self._find_words_positions(search_for, look_in_grids)
+        search_set = set(search_for)
+
+        for w in search_result:
+            if w.get("word") in search_set and w.get("positions"):
+                self.ui_action.action("c")
+                self.ui_action.sleep(1)
+                break
 
         if step_status and substitution_allowed:
             step_status, step_message = self._select_alternative_drug(select_type, rx_inactive)
@@ -787,7 +833,17 @@ class KrollUploadPrescription:
                 self.ui_action.sleep(1)
                 step_status = True
 
-        return step_status, step_message
+        # check dispense quantity
+        pack_size = 0
+        dispense_in_pack_size = rx_data.get("Disp_In_Pack_Size", False)
+        if dispense_in_pack_size:
+            self.ui_action.ctrl_hotkey("d")
+            self.ui_action.action("enter")
+
+            step_status, step_message, pack_size = self._get_rx_pack_size()
+            self.logging.info(f"Pack Size: {pack_size}")
+
+        return step_status, step_message, pack_size
 
     def _search_rx(self, search_string: str, rx_data: dict, search_method):
 
@@ -1014,10 +1070,10 @@ class KrollUploadPrescription:
     def _get_rx_pack_size(self) -> tuple[bool, str, float]:
         step_status = False
         pack_size = 0
-        self.ui_action.action(action="f5")
 
         current_screen = self._get_current_screen(looking_for=["drug_profile"])
         if current_screen == "drug_profile":
+            self._handle_pop_ups(search_for=["ok"], look_in_grids=[3, 4])
 
             search_for = ["pack size"]
             look_in_grids = [3]
@@ -1098,14 +1154,26 @@ class KrollUploadPrescription:
                                 current_drug = {}
 
                         self.ui_action.action("y")
-                        for _ in range(5):
-                            self.ui_action.action("c")
+                        # for _ in range(5):
+                        #     self.ui_action.action("c")
 
         self.logging.info(f"Patient Drug Screen: {step_message}")
 
         self.ui_action.action("f11")
         current_screen = self._get_current_screen(looking_for=["drop_off"], retry=1)
         if current_screen == "drop_off":
+
+            search_for = ["select an option", "product is available"]
+            look_in_grids = [1, 2]
+            search_result = self._find_words_positions(search_for, look_in_grids)
+            search_set = set(search_for)
+
+            for w in search_result:
+                if w.get("word") in search_set and w.get("positions"):
+                    self.ui_action.action("c")
+                    self.ui_action.sleep(1)
+                    break
+
             step_status = True
             return step_status, step_message, current_drug
 
@@ -1113,7 +1181,7 @@ class KrollUploadPrescription:
 
         return step_status, step_message, current_drug
 
-    def _rx_usage_update(self, rx_data: dict, pack_size: int, existed_rx: dict) -> tuple[bool, str]:
+    def _rx_usage_update(self, rx_data: dict, pack_size: float, existed_rx: dict) -> tuple[bool, str]:
         step_status = False
         step_message = ""
 
@@ -1167,7 +1235,7 @@ class KrollUploadPrescription:
             self.logging.info(f"[Nursing] Dosage: {dosage}")
 
             try:
-                bubble_pack_days = int(existed_rx.get("Days", 28))
+                bubble_pack_days = int(re.sub(r'[^0-9]', '', str(existed_rx.get("Days", "28"))))
             except (TypeError, ValueError):
                 bubble_pack_days = 28
 
@@ -1222,7 +1290,12 @@ class KrollUploadPrescription:
         for char in rx_status:
             self.ui_action.action(char)
 
+        self.ui_action.action("tab")
+        self.ui_action.action("tab")
+        self.ui_action.write_text("Rx filled by AI")
+
         step_status = True
+        self.ui_action.sleep(1)
 
         return step_status, step_message
 
