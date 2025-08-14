@@ -469,13 +469,17 @@ class KrollUploadPrescription:
             if len(record_pos):
                 px, py = record_pos
                 self.ui_action.double_click_at(px, py)
-                self.ui_action.action("f11")
 
-                current_screen = self._get_current_screen(looking_for=["drop_off"])
-                if current_screen == "drop_off":
-                    self.logging.info("Found doctor using doctor details from search list.")
-                    step_status = True
-                    return step_status, ""
+                for _ in range(self.default_retry):
+                    self.ui_action.action("f11")
+
+                    current_screen = self._get_current_screen(looking_for=["drop_off"], retry=1)
+                    if current_screen == "drop_off":
+                        self.logging.info("Found doctor using doctor details from search list.")
+                        step_status = True
+                        return step_status, ""
+                    else:
+                        self._handle_pop_ups(search_for=["ok"], look_in_grids=[3, 4])
 
         return step_status, step_message
 
@@ -729,9 +733,9 @@ class KrollUploadPrescription:
         rx_inactive = False
 
         select_type_get = rx_data.get("SelectBy", "patient").lower()
-        if "patient" in select_type_get:
+        if "patient" in select_type_get and existed_rx:
             select_type = "patient"
-        elif "brand" in select_type_get:
+        elif "highest cost" in select_type_get:
             select_type = "brand"
         else:
             select_type = "generic"
@@ -762,13 +766,18 @@ class KrollUploadPrescription:
 
         self.logging.info(f"New Drug from DB: {new_drug_db}")
 
-        if not existed_drug_db:
+        if not existed_drug_db and existed_rx:
             rx_strength = rx_data.get("Strength", "")
             current_rx_strength = self._keep_from_first_digit(existed_rx["BrandName"])
             strength_similarity = self._words_similarity(current_rx_strength, rx_strength, "Strength")
             if strength_similarity > 0.5:  # correct it to less than 0.5
                 step_status = True
                 drop_off_screen = True
+
+        patient_drug_changed = False
+        if existed_rx:
+            if new_drug_db or not step_status:
+                patient_drug_changed = True
 
         # else:
             # Commenting DIN Search, require form validation to use
@@ -795,7 +804,7 @@ class KrollUploadPrescription:
             rx_strength = self._first_numeric(rx_data.get("Strength", ""))
             rx_search = f"{rx_name},{rx_strength}"
             step_status, step_message, drop_off_screen, rx_inactive = self._search_rx(
-                rx_search, rx_data, search_method=select_type
+                rx_search, rx_data, existed_rx, search_method=select_type
             )
 
             if step_status:
@@ -819,7 +828,7 @@ class KrollUploadPrescription:
                 break
 
         if step_status and substitution_allowed:
-            step_status, step_message = self._select_alternative_drug(select_type, rx_inactive)
+            step_status, step_message = self._select_alternative_drug(select_type, rx_inactive, patient_drug_changed)
             self.logging.info(f"Alternative drug selection status: {step_status} ({step_message})")
             self.ui_action.sleep(1)
 
@@ -845,7 +854,7 @@ class KrollUploadPrescription:
 
         return step_status, step_message, pack_size
 
-    def _search_rx(self, search_string: str, rx_data: dict, search_method):
+    def _search_rx(self, search_string: str, rx_data: dict, existed_rx: dict, search_method):
 
         error_message = f"No RX available for '{search_string}', please update right record in form."
         rx_found = False
@@ -877,10 +886,15 @@ class KrollUploadPrescription:
 
             if record_available:
                 if search_method == "generic":
-                    rx_name = rx_data.get("Name", "")
+                    if existed_rx:
+                        rx_name = existed_rx.get("GenericName", "")
+                        brand_name = existed_rx.get("BrandName", "")
+                    else:
+                        rx_name = rx_data.get("GenericName", "")
+                        brand_name = rx_data.get("BrandName", "")
+
                     rx_strength_org = rx_data.get("Strength", "")
-                    brand_name = rx_data["BrandName"]
-                    rx_form = rx_data["Form"].lower()
+                    rx_form = rx_data["Form"]
 
                     table_of = "drug"
                     search_record = {
@@ -943,7 +957,7 @@ class KrollUploadPrescription:
 
         return rx_found, error_message, drop_off_screen, rx_inactive
 
-    def _select_alternative_drug(self, search_method, rx_inactive) -> tuple[bool, str]:
+    def _select_alternative_drug(self, search_method, rx_inactive, patient_drug_changed) -> tuple[bool, str]:
         step_status = True
         step_message = ""
 
@@ -1060,6 +1074,17 @@ class KrollUploadPrescription:
             current_screen = self._get_current_screen(looking_for=["alt_drug_list"])
             if current_screen == "alt_drug_list":
                 self.ui_action.bottom_of_list()
+                self.ui_action.action("enter")
+
+                step_status = True
+                return step_status, ""
+
+        elif search_method == "patient" and patient_drug_changed:
+            self.ui_action.alt_hotkey("g")
+
+            current_screen = self._get_current_screen(looking_for=["alt_drug_list"])
+            if current_screen == "alt_drug_list":
+                self.ui_action.top_of_list()
                 self.ui_action.action("enter")
 
                 step_status = True
