@@ -42,8 +42,8 @@ def run_uploader(exe_path: str | Path,
     timeout : float | None
         Seconds to wait before raising `subprocess.TimeoutExpired`.
     """
-    cmd = [sys.executable, str(exe_path), "upload", "--folder", str(folder_path)]
-    # cmd = [sys.executable, str(exe_path), "collect", "--inbound-count", "2"]
+    cmd = [sys.executable, str(exe_path), "upload", "--folder", str(folder_path), "--pharmacy_id", "07MHTG8"]
+    # cmd = [sys.executable, str(exe_path), "collect", "--work-id", "WorkItem_2025-08-14_22-56", "--inbound-count", "2"]
            # "--inbound", str(r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\inbound"),
            # "--work", str(r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage")
            # ]
@@ -68,7 +68,8 @@ if __name__ == "__main__":
     # ──── USER-SUPPLIED SETTINGS ───────────────────────────────────────────
     EXE_PATH = r"local_run.py"
 
-    FOLDER_PATH = r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\WorkItem_2025-08-11_23-34\Gecta.pdf.enc"
+    FOLDER_PATH = r"C:\Users\kroll\AppData\Roaming\NutraMate\storage\WorkItem_2025-08-14_22-56\Ygwwp.pdf.enc"
+    FOLDER_PATH = r"C:\Users\kroll\AppData\Roaming\NutraMate\storage\WorkItem_2025-08-14_22-56\Desiy.pdf.enc"
 
     # FOLDER_PATH = r"C:\Users\parag\AppData\Roaming\NedAI\NutramateUIAgent\storage\WID\1.jpg.enc"
     WORKING_DIR = None  # e.g. r"C:\Program Files\NedAI" or leave as None

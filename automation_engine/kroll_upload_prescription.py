@@ -22,6 +22,7 @@ from .logger import Logger
 from .ui_actions import UIAction
 from .ui_analysis import UIAnalysis
 from .win_software_controller import WinSoftwareManager
+from .microservices import pharmacy_drugs
 
 from . import SCRIPT_TITLE, DECRYPT_ENDPOINT, DRUG_SEARCH_ENDPOINT
 
@@ -38,7 +39,7 @@ LEADING_NON_DIGITS = re.compile(r'^\D*')
 
 class KrollUploadPrescription:
 
-    def __init__(self, prescription_folder: str, start_over: bool = True):
+    def __init__(self, prescription_folder: str, pharmacy_id: str, start_over: bool = True):
 
         prescription_logs_file = os.path.join(prescription_folder, "logs.log")
         prescription_flow_file = os.path.join(prescription_folder, "automation_flow_config.yml")
@@ -48,7 +49,9 @@ class KrollUploadPrescription:
         self.logging = Logger(prescription_logs_file)
         self.logging.info(f"Prescription Folder: {prescription_folder}")
         self.logging.info(f"Logs File: {prescription_logs_file}")
+        self.logging.info(f"Pharmacy ID: {pharmacy_id}")
         self.logging.info(f"Start Over: {start_over}")
+        self.pharmacy_id = pharmacy_id
         self.start_over = start_over
 
         self.flow_config_path = prescription_flow_file
@@ -241,6 +244,13 @@ class KrollUploadPrescription:
 
     def _step1__open_kroll_window(self) -> tuple[bool, str]:
         def _open_kroll():
+            drugs_db = pharmacy_drugs.count_by_pharmacy(self.pharmacy_id)
+            drugs_count = drugs_db.get("count", 0)
+            self.logging.info(f"Number of drugs available in database for pharmacy {self.pharmacy_id}: {drugs_count}")
+
+            if not drugs_count:
+                return False, "No data found in drug database for this Pharmacy, please upload drug data."
+
             manager = WinSoftwareManager(keyword="", logger=self.logging)
 
             sub_step_status, sub_step_message = manager.check_screen_settings()
@@ -729,86 +739,137 @@ class KrollUploadPrescription:
     def _select_rx(self, rx_data: dict, existed_rx: dict = None) -> tuple[bool, str, float]:
         step_status = False
         step_message = ""
+
         drop_off_screen = False
         rx_inactive = False
 
-        select_type_get = rx_data.get("SelectBy", "patient").lower()
-        if "patient" in select_type_get and existed_rx:
-            select_type = "patient"
-        elif "highest cost" in select_type_get:
+        # S1. Choose SelectBy
+        select_type_get = rx_data.get("SelectBy", "regular").lower()
+        if "priority" in select_type_get:
+            select_type = "priority"
+        elif "brand" in select_type_get:
             select_type = "brand"
-        else:
+        elif "generic" in select_type_get:
             select_type = "generic"
+        else:
+            select_type = "regular"
 
         self.logging.info(f"SelectBy Selected `{select_type_get}`, using operation: {select_type}")
 
-        existed_drug_db = {}
+        # S2. Check if drug change is required - either strength or form is different
+        cur_drug_db = {}
         new_drug_db = {}
-        if existed_rx:
-            existed_drug_din = existed_rx["DIN"]
-            drug_db = self.fetch_drug_record(din=existed_drug_din)
-            self.logging.info(f"Existed Drug from DB using DIN ({existed_drug_din}): {drug_db}")
 
-            # get drug form info also
-            if drug_db.get("DIN", None):
-                existed_drug_db = drug_db
+        existed_drug_din = existed_rx.get("DIN", "")
+        if existed_drug_din:    # if existed_rx available
+            # get drug details from databases
+            # HC Database
+            hc_drug_db = self.fetch_drug_record(din=existed_drug_din)
+            self.logging.info(f"Found Drug from HC DB using DIN ({existed_drug_din}): {hc_drug_db}")
+
+            # Pharmacy Drug Database
+            pharmacy_drug_db = pharmacy_drugs.get_by_din(self.pharmacy_id, existed_drug_din.lstrip('0'))
+            self.logging.info(f"Found Drugs from Pharmacy DB using DIN ({existed_drug_din}): {pharmacy_drug_db}")
+            if pharmacy_drug_db:
+                pharmacy_drug_db = pharmacy_drug_db[0]
+
+            if isinstance(pharmacy_drug_db, dict):    # existed_rx data found from database (hc or pharmacy)
+                cur_drug_db = pharmacy_drug_db
+                drug_name = cur_drug_db.get("drug")
+
+                # collect existed drug form
+                existed_drug_form = ""
+                result = re.search(r'\b([A-Z][A-Z0-9]*)\b.*', drug_name)
+                if result:
+                    existed_drug_form = drug_name[drug_name.index(result.group(1)):]
+                self.logging.info(f"Existed Drug Form: {existed_drug_form}")
+
+                rx_form = rx_data.get("Form", "")
+                form_similarity = self._words_similarity(existed_drug_form, rx_form, "Form")
+
+                # collect existed drug strength
+                if hc_drug_db.get("DIN", None):
+                    existed_rx_strength = hc_drug_db.get("Strength", "").replace(" ", "")
+                    self.logging.info(f"HC Strength: {existed_rx_strength}")
+                else:
+                    drug_name_short = drug_name.replace(existed_drug_form, "")
+                    existed_rx_strength = self._keep_from_first_digit(drug_name_short)
+                    self.logging.info(f"Pharmacy Strength: {existed_rx_strength}")
+                self.logging.info(f"Existed Drug Strength: {existed_rx_strength}")
+
                 rx_strength = rx_data.get("Strength", "")
-                existed_rx_strength = self._keep_from_first_digit(existed_drug_db["Strength"])
                 strength_similarity = self._words_similarity(existed_rx_strength, rx_strength, "Strength")
 
-                if strength_similarity < 0.7:
-                    new_drug_db = self.fetch_drug_record(
-                        company=existed_drug_db["Company"], brand=existed_drug_db["Product"], strength=rx_strength
-                    )
-                else:
+                # drug change required because strength or form is different
+                if strength_similarity < 0.8 or form_similarity < 0.5:
+
+                    rx_strength = rx_strength.replace(" ", "").lower()
+                    rx_form = rx_form.upper()
+                    new_drug_name = f"{cur_drug_db.get('brand_name')} {rx_strength} {rx_form}"
+                    self.logging.info(f"Searching new drug using: {new_drug_name}")
+                    pharmacy_drug_db = pharmacy_drugs.search_by_drug(self.pharmacy_id, new_drug_name)
+                    self.logging.info(f"Found drugs: {pharmacy_drug_db}")
+
+                    if pharmacy_drug_db:
+                        existed_pack_size = cur_drug_db.get("pack_size")
+
+                        # Step 1: Filter by similarity > 0.70
+                        filtered = [item for item in pharmacy_drug_db if item['similarity'] > 0.70]
+
+                        # Step 2: Find match by existed_pack_size
+                        match = next((item for item in filtered if item['pack_size'] == existed_pack_size), None)
+
+                        # Step 3: Fallback to first filtered item if no match found
+                        new_drug_db = match if match else (filtered[0] if filtered else None)
+
+                    # new_drug_db = self.fetch_drug_record(
+                    #     company=cur_drug_db["Company"], brand=cur_drug_db["Product"], strength=rx_strength
+                    # )
+                else:   # drug change not required because new strength and form are same
                     step_status = True
                     drop_off_screen = True
 
+            else:   # existed_rx data not found from database
+
+                rx_strength = rx_data.get("Strength", "")
+                current_rx_strength = self._keep_from_first_digit(existed_rx["BrandName"])
+                strength_similarity = self._words_similarity(current_rx_strength, rx_strength, "Strength")
+                if strength_similarity > 0.7:   # check if existed_rx strength and form are same as needed
+                    step_status = True
+                    drop_off_screen = True
+
+        else:
+            select_type = "priority" if select_type == "regular" else select_type
+
+        self.logging.info(f"Existed Drug from DB using DIN ({existed_drug_din}): {cur_drug_db}")
         self.logging.info(f"New Drug from DB: {new_drug_db}")
 
-        if not existed_drug_db and existed_rx:
-            rx_strength = rx_data.get("Strength", "")
-            current_rx_strength = self._keep_from_first_digit(existed_rx["BrandName"])
-            strength_similarity = self._words_similarity(current_rx_strength, rx_strength, "Strength")
-            if strength_similarity > 0.5:  # correct it to less than 0.5
-                step_status = True
-                drop_off_screen = True
+        if step_status:
+            self.logging.info(f"Copy-over Rx is didn't need any changes")
+            self.logging.info(f"Copy-over Rx: {existed_rx}")
+            self.logging.info(f"Requested Rx: {rx_data}")
 
-        patient_drug_changed = False
-        if existed_rx:
-            if new_drug_db or not step_status:
-                patient_drug_changed = True
-
-        # else:
-            # Commenting DIN Search, require form validation to use
-            # rx_din_search = new_drug_db.get("DIN", "")  # DIN -> Product till form is not confirmed
-            # if len(rx_din_search):
-            #     step_status, step_message, drop_off_screen, rx_inactive = self._search_rx(
-            #         rx_din_search, rx_data, search_method=select_type
-            #     )
-            #     if step_status:
-            #         self.logging.info(f"Searched RX using DIN - {rx_din_search}")
-            #
-            # elif existed_drug_db:
-            #     step_status = True
-            #     drop_off_screen = True
-
-        # if unable to search
+        # S3. Select new drug if required also based on substitution allowed or not
         substitution_allowed = rx_data.get("SubstitutionAllowed", True)
-        if not step_status:
-            if substitution_allowed:
-                rx_name = self._first_word(rx_data.get("GenericName", ""), full_text=True)
-            else:
-                rx_name = self._first_word(rx_data.get("BrandName", ""), full_text=True)
+        if not step_status:     # drug search needed
 
             rx_strength = self._first_numeric(rx_data.get("Strength", ""))
-            rx_search = f"{rx_name},{rx_strength}"
+            if substitution_allowed:
+                if select_type == "regular" and new_drug_db:
+                    rx_search = new_drug_db.get("din", "")
+                else:   # in all case of select_type (Priority, Generic, Brand) will go here
+                    rx_name = self._first_word(rx_data.get("GenericName", ""), full_text=True)
+                    rx_search = f"{rx_name},{rx_strength}"
+            else:
+                rx_name = self._alphabet_name(self._first_word(rx_data.get("BrandName", ""), full_text=True))
+                rx_search = f"{rx_name},{rx_strength}"
+
             step_status, step_message, drop_off_screen, rx_inactive = self._search_rx(
                 rx_search, rx_data, existed_rx, search_method=select_type
             )
 
             if step_status:
-                self.logging.info(f"Searched RX using Name - {rx_search}")
+                self.logging.info(f"Searched Rx using: {rx_search}")
 
         if not drop_off_screen:
             drop_off_error = (f"Something went wrong; not on the drop-off screen. Try again. "
@@ -816,6 +877,7 @@ class KrollUploadPrescription:
             self.logging.error(drop_off_error)
             return step_status, drop_off_error, 0
 
+        # S4 Check if there is any pop up for select already generic
         search_for = ["select an option", "product is available"]
         look_in_grids = [1, 2]
         search_result = self._find_words_positions(search_for, look_in_grids)
@@ -827,8 +889,9 @@ class KrollUploadPrescription:
                 self.ui_action.sleep(1)
                 break
 
+        # S5. Look for generic equivalent only is a drug has been selected and substitution allowed
         if step_status and substitution_allowed:
-            step_status, step_message = self._select_alternative_drug(select_type, rx_inactive, patient_drug_changed)
+            step_status, step_message = self._select_alternative_drug(select_type, rx_inactive)
             self.logging.info(f"Alternative drug selection status: {step_status} ({step_message})")
             self.ui_action.sleep(1)
 
@@ -842,7 +905,7 @@ class KrollUploadPrescription:
                 self.ui_action.sleep(1)
                 step_status = True
 
-        # check dispense quantity
+        # S6. If dispense is in pack size, open drug profile and collect its pack size
         pack_size = 0
         dispense_in_pack_size = rx_data.get("Disp_In_Pack_Size", False)
         if dispense_in_pack_size:
@@ -885,7 +948,7 @@ class KrollUploadPrescription:
                         record_available = False
 
             if record_available:
-                if search_method == "generic":
+                if len(search_method):  # == "generic":
                     if existed_rx:
                         rx_name = existed_rx.get("GenericName", "")
                         brand_name = existed_rx.get("BrandName", "")
@@ -957,7 +1020,7 @@ class KrollUploadPrescription:
 
         return rx_found, error_message, drop_off_screen, rx_inactive
 
-    def _select_alternative_drug(self, search_method, rx_inactive, patient_drug_changed) -> tuple[bool, str]:
+    def _select_alternative_drug(self, search_method, rx_inactive) -> tuple[bool, str]:
         step_status = True
         step_message = ""
 
@@ -1079,7 +1142,7 @@ class KrollUploadPrescription:
                 step_status = True
                 return step_status, ""
 
-        elif search_method == "patient" and patient_drug_changed:
+        elif search_method == "priority":
             self.ui_action.alt_hotkey("g")
 
             current_screen = self._get_current_screen(looking_for=["alt_drug_list"])
@@ -1625,6 +1688,13 @@ class KrollUploadPrescription:
         segment = t[:m1.start()] if m1 else t
         token = segment.strip().split()[0] if segment.strip() else ''
         return token
+
+    @staticmethod
+    def _alphabet_name(text: str) -> str:
+        match = re.search(r'[^A-Za-z\s]', text)  # stop at first char that's NOT a letter or space
+        if match:
+            return text[:match.start()].strip()
+        return text.strip()
 
     @staticmethod
     def _first_word_old(text: str, full_text: bool = False) -> str:

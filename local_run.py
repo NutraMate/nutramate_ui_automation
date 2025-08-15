@@ -22,12 +22,13 @@ except (ImportError, ModuleNotFoundError):
         sys.exit(1)
 
 
-def upload_prescription(prescription_folder, start_over=True):
+def upload_prescription(prescription_folder, pharmacy_id, start_over=True):
     """
     Upload prescription from the specified folder.
 
     Args:
         prescription_folder (str): Path to the prescription folder
+        pharmacy_id (str): Pharmacy ID
         start_over (bool): Whether to start over the process
 
     Returns:
@@ -36,13 +37,14 @@ def upload_prescription(prescription_folder, start_over=True):
     if not os.path.exists(prescription_folder):
         raise FileNotFoundError(f"Prescription folder not found: {prescription_folder}")
 
-    process_instance = KrollUploadPrescription(prescription_folder, start_over)
+    process_instance = KrollUploadPrescription(prescription_folder, pharmacy_id, start_over)
     return process_instance.execute()
 
 
 def collect_inbound_data(
     inbound_storage=None,
     work_storage=None,
+    work_id=None,
     unsecured=False,
     delete_inbound=False,
     inbound_count=None
@@ -55,6 +57,7 @@ def collect_inbound_data(
             Defaults to APPDATA/NutraMate/inbound_storage if not provided.
         work_storage (str, optional): Path to work storage directory.
             Defaults to APPDATA/NutraMate/storage if not provided.
+        work_id (str, optional): Work Item Name
         unsecured (bool, optional): If True, use unsecured processing.
             Default is False (secured).
         delete_inbound (bool, optional): If True, delete inbound files after processing.
@@ -87,6 +90,7 @@ def collect_inbound_data(
     inbound = CollectInboundData(
         str(inbound_storage),
         str(work_storage),
+        work_id,
         unsecured=unsecured,
         delete_inbound=delete_inbound,
         inbound_count=inbound_count
@@ -133,7 +137,7 @@ def main():
         epilog="""
 Examples:
     # Upload single prescription
-    python local_run.py upload --folder /path/to/prescription/folder
+    python local_run.py upload --folder /path/to/prescription/folder --pharmacy_id <PHARMACY_ID>
 
     # Process batch of prescriptions
     python local_run.py batch --folder /path/to/base/folder
@@ -149,6 +153,9 @@ Examples:
     
     # Collect inbound data with limit on number of files
     python local_run.py collect --inbound-count 5
+    
+    # Provide a work/run identifier (with spaces)
+    python local_run.py collect --work-id "WorkItemID"
     
     # Example with all options
     python local_run.py collect --inbound /path/to/inbound --work /path/to/work --delete-inbound --inbound-count 10 --no-secure
@@ -168,6 +175,11 @@ Examples:
         '--no-start-over',
         action='store_true',
         help='Do not start over the process'
+    )
+    upload_parser.add_argument(
+        '--pharmacy_id', '-p',
+        required=False,
+        help='Pharmacy ID for associating the prescription'
     )
 
     # Batch processing command
@@ -192,6 +204,13 @@ Examples:
     collect_parser.add_argument(
         '--work',
         help='Path to work storage directory'
+    )
+    collect_parser.add_argument(
+        '--work-id',
+        dest='work_id',
+        type=str,
+        default=None,
+        help='Identifier for this run (quote to include spaces, e.g. "Batch 7 - May")'
     )
     collect_parser.add_argument(
         '--no-secure',
@@ -223,7 +242,7 @@ Examples:
     try:
         if args.action == 'upload':
             start_over = not args.no_start_over
-            result = upload_prescription(args.folder, start_over)
+            result = upload_prescription(args.folder, args.pharmacy_id, start_over)
             print(f"Upload result: {result}")
 
         elif args.action == 'batch':
@@ -231,13 +250,15 @@ Examples:
             process_prescription_batch(args.folder, start_over)
 
         elif args.action == 'collect':
+            work_id = args.work_id
             unsecured = args.unsecured
             delete_inbound = args.delete_inbound
             inbound_count = args.inbound_count
+            print(f"Work ID: {work_id}")
             print(f"Unsecured: {unsecured}")
             print(f"Delete inbound: {delete_inbound}")
             print(f"Inbound count: {inbound_count}")
-            result = collect_inbound_data(args.inbound, args.work, unsecured, delete_inbound, inbound_count)
+            result = collect_inbound_data(args.inbound, args.work, work_id, unsecured, delete_inbound, inbound_count)
             print(f"{result['info']}")
 
     except Exception as e:

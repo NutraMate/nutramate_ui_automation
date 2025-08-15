@@ -28,7 +28,7 @@ from . import RXS_EXTRACTOR_URL, ENCRYPT_ENDPOINT, COMPARE_PDF_URL, SCRIPT_TITLE
 
 class CollectInboundData:
 
-    def __init__(self, inbound_storage_folder: str, work_storage_folder: str, unsecured: bool,
+    def __init__(self, inbound_storage_folder: str, work_storage_folder: str, work_id: str, unsecured: bool,
                  delete_inbound: bool, inbound_count: int | None):
         os.makedirs(inbound_storage_folder, exist_ok=True)
         os.makedirs(work_storage_folder, exist_ok=True)
@@ -42,7 +42,7 @@ class CollectInboundData:
         self.inbound_storage_folder = inbound_storage_folder
 
         timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M")
-        self.work_id = f"WorkItem_{timestamp}"
+        self.work_id = work_id if work_id else f"WorkItem_{timestamp}"
         self.work_id_path = os.path.join(work_storage_folder, self.work_id)
 
         self.ui_action = UIAction(self.logging)
