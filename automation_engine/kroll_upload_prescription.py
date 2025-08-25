@@ -12,19 +12,20 @@ import tempfile
 import requests
 import traceback
 import Levenshtein
+import pyperclip
 
 import numpy as np
 
+from datetime import datetime
 from contextlib import ExitStack
-from typing import Any, Dict, Optional
 
 from .logger import Logger
 from .ui_actions import UIAction
 from .ui_analysis import UIAnalysis
 from .win_software_controller import WinSoftwareManager
-from .microservices import pharmacy_drugs
+from .microservices import pharmacy_drugs, drug_forms
 
-from . import SCRIPT_TITLE, DECRYPT_ENDPOINT, DRUG_SEARCH_ENDPOINT
+from . import SCRIPT_TITLE, DECRYPT_ENDPOINT
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_FLOW_CONFIG = os.path.join(
@@ -415,7 +416,7 @@ class KrollUploadPrescription:
     def _get_patient_details(self) -> None:
 
         # collecting patient details
-        search_for = ["ward", "age"]
+        search_for = ["ward", "birthdate"]
         look_in_grids = [1, 2, 3]
         search_result = self._find_words_positions(search_for, look_in_grids, right_node=1)
 
@@ -424,15 +425,47 @@ class KrollUploadPrescription:
             if word["word"] == "ward" and len(word["positions"]):
                 self.patient_nursing = True
 
-            if word["word"] == "age" and len(word["positions"]):
-                first_value = word["positions"][0]
-                if "right_node" in first_value.keys():
-                    if len(first_value["right_node"]["position"]):
-                        age = re.sub(r"[^0-9]", "", first_value["right_node"]["text"])
+            if word["word"] == "birthdate" and len(word["positions"]):
+                birth_date_pos = word["positions"][0]["pos_details"]["position"]
+                if birth_date_pos:
+                    cx, cy, cxx, cyy = word["positions"][0]["pos_details"]["coordinate"]
+                    cw_half = cxx - cx
+                    px = int(cxx + cw_half)
+                    _, py = birth_date_pos
+                    px += self.kr_x
+                    py += self.kr_y
+
+                    for _ in range(self.default_retry):
                         try:
-                            self.patient_age = int(age)
+                            self.ui_action.double_click_at(px, py)
+                            self.ui_action.sleep(0.01)
+                            self.ui_action.ctrl_hotkey("c")
+                            dob_d = pyperclip.paste()
+
+                            self.ui_action.sleep(0.01)
+                            self.ui_action.action("right")
+                            self.ui_action.ctrl_hotkey("c")
+                            dob_m = pyperclip.paste()
+
+                            self.ui_action.sleep(0.01)
+                            self.ui_action.action("right")
+                            self.ui_action.ctrl_hotkey("c")
+                            dob_y = pyperclip.paste()
+
+                            dob = f"{dob_d}/{dob_m}/{dob_y}"
+
+                            self.logging.info(f"DOB: {dob}")
+
+                            dob_date = datetime.strptime(dob, "%d/%m/%Y").date()
+                            today = datetime.today().date()
+
+                            # Calculate age
+                            self.patient_age = today.year - dob_date.year - (
+                                    (today.month, today.day) < (dob_date.month, dob_date.day)
+                            )
+                            break
                         except ValueError:
-                            self.logging.error(f"Invalid age value: {age}")
+                            pass
 
         self.logging.info(f"Patient is in Nursing Home: {self.patient_nursing}")
         self.logging.info(f"Patient Age: {self.patient_age}")
@@ -459,6 +492,8 @@ class KrollUploadPrescription:
 
         if current_screen == "drop_off":
             self.logging.info("Found doctor directly using name")
+            self._handle_pop_ups(search_for=["ok"], look_in_grids=[3, 4])
+
             step_status = True
             return step_status, ""
         elif current_screen == "doctor_search_list":
@@ -684,7 +719,7 @@ class KrollUploadPrescription:
                 self.ui_action.sleep(1)
 
         # select existed rx
-        sub_step_status, sub_step_message, existed_rx = self._select_existed_rx(rx_data)
+        sub_step_status, sub_step_message, existed_rx, existed_rx_db = self._select_existed_rx(rx_data)
         if not sub_step_status:
             return sub_step_status, sub_step_message
         self.logging.info(f"Existed RX: {existed_rx}")
@@ -719,7 +754,7 @@ class KrollUploadPrescription:
                 self._step3__select_doctor()
 
         # select new rx
-        sub_step_status, sub_step_message, pack_size = self._select_rx(rx_data, existed_rx)
+        sub_step_status, sub_step_message, pack_size = self._select_rx(rx_data, existed_rx, existed_rx_db)
         if not sub_step_status:
             return sub_step_status, sub_step_message
 
@@ -736,7 +771,7 @@ class KrollUploadPrescription:
         step_status = True
         return step_status, ""
 
-    def _select_rx(self, rx_data: dict, existed_rx: dict = None) -> tuple[bool, str, float]:
+    def _select_rx(self, rx_data: dict, existed_rx: dict = None, existed_rx_db: dict = None) -> tuple[bool, str, float]:
         step_status = False
         step_message = ""
 
@@ -757,61 +792,51 @@ class KrollUploadPrescription:
         self.logging.info(f"SelectBy Selected `{select_type_get}`, using operation: {select_type}")
 
         # S2. Check if drug change is required - either strength or form is different
-        cur_drug_db = {}
         new_drug_db = {}
+        existed_drug_info = {}
 
         existed_drug_din = existed_rx.get("DIN", "")
         if existed_drug_din:    # if existed_rx available
-            # get drug details from databases
-            # HC Database
-            hc_drug_db = self.fetch_drug_record(din=existed_drug_din)
-            self.logging.info(f"Found Drug from HC DB using DIN ({existed_drug_din}): {hc_drug_db}")
+            change_drug = False if select_type == "regular" else True
 
-            # Pharmacy Drug Database
-            pharmacy_drug_db = pharmacy_drugs.get_by_din(self.pharmacy_id, existed_drug_din.lstrip('0'))
-            self.logging.info(f"Found Drugs from Pharmacy DB using DIN ({existed_drug_din}): {pharmacy_drug_db}")
-            if pharmacy_drug_db:
-                pharmacy_drug_db = pharmacy_drug_db[0]
+            # collect current drug profile data
+            existed_drug_info = self._get_drug_profile_data()
 
-            if isinstance(pharmacy_drug_db, dict):    # existed_rx data found from database (hc or pharmacy)
-                cur_drug_db = pharmacy_drug_db
-                drug_name = cur_drug_db.get("drug")
+            # check if drug form has been changed
+            existed_drug_form = existed_drug_info["form"]
+            rx_form = rx_data.get("Form", "")
+            similar_form = False
+            if rx_form:
+                result = drug_forms.resolve_drug_form(rx_form)
+                rx_standard_form, rx_form_score = result.standard_form, result.score
+                self.logging.info(f"Found Standard Form: `{rx_standard_form}` for `{rx_form}`")
+                form_similarity = self._words_similarity(existed_drug_form, rx_standard_form, "Form")
+                if form_similarity > 0.5:
+                    similar_form = True
+            else:
+                rx_standard_form = rx_form
 
-                # collect existed drug form
-                existed_drug_form = ""
-                result = re.search(r'\b([A-Z][A-Z0-9]*)\b.*', drug_name)
-                if result:
-                    existed_drug_form = drug_name[drug_name.index(result.group(1)):]
-                self.logging.info(f"Existed Drug Form: {existed_drug_form}")
+            # check if strength
+            existed_rx_strength = existed_drug_info["strength"]
+            rx_strength = rx_data.get("Strength", "").replace(" ", "").lower()
+            strength_similarity = self._words_similarity(existed_rx_strength, rx_strength, "Strength")
+            similar_strength = True if strength_similarity > 0.8 else False
 
-                rx_form = rx_data.get("Form", "")
-                form_similarity = self._words_similarity(existed_drug_form, rx_form, "Form")
-
-                # collect existed drug strength
-                if hc_drug_db.get("DIN", None):
-                    existed_rx_strength = hc_drug_db.get("Strength", "").replace(" ", "")
-                    self.logging.info(f"HC Strength: {existed_rx_strength}")
-                else:
-                    drug_name_short = drug_name.replace(existed_drug_form, "")
-                    existed_rx_strength = self._keep_from_first_digit(drug_name_short)
-                    self.logging.info(f"Pharmacy Strength: {existed_rx_strength}")
-                self.logging.info(f"Existed Drug Strength: {existed_rx_strength}")
-
-                rx_strength = rx_data.get("Strength", "")
-                strength_similarity = self._words_similarity(existed_rx_strength, rx_strength, "Strength")
-
-                # drug change required because strength or form is different
-                if strength_similarity < 0.8 or form_similarity < 0.5:
-
-                    rx_strength = rx_strength.replace(" ", "").lower()
-                    rx_form = rx_form.upper()
-                    new_drug_name = f"{cur_drug_db.get('brand_name')} {rx_strength} {rx_form}"
+            # drug change required because strength or form is different
+            if similar_strength and similar_form:
+                step_status = True
+                drop_off_screen = True
+            else:
+                change_drug = True
+                if existed_rx_db:
+                    rx_form = rx_standard_form.split("(")[0].strip()
+                    new_drug_name = f"{existed_rx_db.get('brand_name')} {rx_strength} {rx_form}"
                     self.logging.info(f"Searching new drug using: {new_drug_name}")
                     pharmacy_drug_db = pharmacy_drugs.search_by_drug(self.pharmacy_id, new_drug_name)
                     self.logging.info(f"Found drugs: {pharmacy_drug_db}")
 
                     if pharmacy_drug_db:
-                        existed_pack_size = cur_drug_db.get("pack_size")
+                        existed_pack_size = existed_rx_db.get("pack_size")
 
                         # Step 1: Filter by similarity > 0.70
                         filtered = [item for item in pharmacy_drug_db if item['similarity'] > 0.70]
@@ -821,55 +846,38 @@ class KrollUploadPrescription:
 
                         # Step 3: Fallback to first filtered item if no match found
                         new_drug_db = match if match else (filtered[0] if filtered else None)
-
-                    # new_drug_db = self.fetch_drug_record(
-                    #     company=cur_drug_db["Company"], brand=cur_drug_db["Product"], strength=rx_strength
-                    # )
-                else:   # drug change not required because new strength and form are same
-                    step_status = True
-                    drop_off_screen = True
-
-            else:   # existed_rx data not found from database
-
-                rx_strength = rx_data.get("Strength", "")
-                current_rx_strength = self._keep_from_first_digit(existed_rx["BrandName"])
-                strength_similarity = self._words_similarity(current_rx_strength, rx_strength, "Strength")
-                if strength_similarity > 0.7:   # check if existed_rx strength and form are same as needed
-                    step_status = True
-                    drop_off_screen = True
-
         else:
-            select_type = "priority" if select_type == "regular" else select_type
+            change_drug = True
 
-        self.logging.info(f"Existed Drug from DB using DIN ({existed_drug_din}): {cur_drug_db}")
+        self.logging.info(f"New Drug Needed?: {change_drug}")
+        self.logging.info(f"Copy-over Rx: {existed_rx}")
         self.logging.info(f"New Drug from DB: {new_drug_db}")
 
-        if step_status:
-            self.logging.info(f"Copy-over Rx is didn't need any changes")
-            self.logging.info(f"Copy-over Rx: {existed_rx}")
-            self.logging.info(f"Requested Rx: {rx_data}")
-
         # S3. Select new drug if required also based on substitution allowed or not
+        drug_changed_to_new = False
         substitution_allowed = rx_data.get("SubstitutionAllowed", True)
-        if not step_status:     # drug search needed
-
+        if change_drug:     # drug search needed
             rx_strength = self._first_numeric(rx_data.get("Strength", ""))
             if substitution_allowed:
                 if select_type == "regular" and new_drug_db:
                     rx_search = new_drug_db.get("din", "")
                 else:   # in all case of select_type (Priority, Generic, Brand) will go here
+                    select_type = "priority" if select_type == "regular" else select_type
                     rx_name = self._first_word(rx_data.get("GenericName", ""), full_text=True)
                     rx_search = f"{rx_name},{rx_strength}"
             else:
-                rx_name = self._alphabet_name(self._first_word(rx_data.get("BrandName", ""), full_text=True))
+                rx_name = rx_data.get("BrandName", "")
                 rx_search = f"{rx_name},{rx_strength}"
 
             step_status, step_message, drop_off_screen, rx_inactive = self._search_rx(
-                rx_search, rx_data, existed_rx, search_method=select_type
+                rx_search, rx_data, existed_rx_db, substitution_allowed
             )
 
             if step_status:
+                drug_changed_to_new = True
                 self.logging.info(f"Searched Rx using: {rx_search}")
+            else:
+                return step_status, step_message, 0
 
         if not drop_off_screen:
             drop_off_error = (f"Something went wrong; not on the drop-off screen. Try again. "
@@ -905,19 +913,163 @@ class KrollUploadPrescription:
                 self.ui_action.sleep(1)
                 step_status = True
 
-        # S6. If dispense is in pack size, open drug profile and collect its pack size
+        # S5.1 Check if there is any pop up for select already generic
+        search_for = ["select an option", "product is available"]
+        look_in_grids = [1, 2]
+        search_result = self._find_words_positions(search_for, look_in_grids)
+        search_set = set(search_for)
+
+        for w in search_result:
+            if w.get("word") in search_set and w.get("positions"):
+                self.ui_action.action("c")
+                self.ui_action.sleep(1)
+                break
+
+        # S6. Collect final selected drug profile data and check it
+        if existed_drug_info and not drug_changed_to_new:
+            selected_drug_info = existed_drug_info
+        else:
+            selected_drug_info = self._get_drug_profile_data()
+
         pack_size = 0
         dispense_in_pack_size = rx_data.get("Disp_In_Pack_Size", False)
         if dispense_in_pack_size:
-            self.ui_action.ctrl_hotkey("d")
-            self.ui_action.action("enter")
+            pack_size = selected_drug_info["pack_size"]
 
-            step_status, step_message, pack_size = self._get_rx_pack_size()
-            self.logging.info(f"Pack Size: {pack_size}")
+        drug_info_key = {
+            "BrandName": "drug_name",
+            "GenericName": "generic_name",
+            "Strength": "strength",
+            "Form": "form",
+            "Route": "route"
+        }
+
+        similarity_scores = {}
+        for key in drug_info_key:
+            if rx_data.get(key, ""):
+                similarity_scores[key] = self._words_similarity(
+                    rx_data.get(key, ""), selected_drug_info[drug_info_key[key]], key
+                )
+
+        # Define weights
+        weights = {
+            "BrandName": 0.30,  # 30%
+            "GenericName": 0.25,  # 25%
+            "Strength": 0.25,  # 25%
+            "Form": 0.15,  # 15%
+            "Route": 0.05  # 5%
+        }
+
+        # Compute weighted average considering only available keys
+        num = 0.0
+        den = 0.0
+
+        for key, weight in weights.items():
+            if key in similarity_scores:  # only include if available
+                num += similarity_scores[key] * weight
+                den += weight
+
+        weighted_avg = num / den if den > 0 else 0.0
+        self.logging.info(f"Weighted Average: {format(weighted_avg, '.2f')}")
+
+        if weighted_avg < 0.3:
+            step_status = False
+            step_message = (f"Unable to process this prescription, "
+                            f"selected drug for `{rx_data['BrandName']}` might be incorrect."
+                            f"Please update drug details correctly.")
 
         return step_status, step_message, pack_size
 
-    def _search_rx(self, search_string: str, rx_data: dict, existed_rx: dict, search_method):
+    def _get_drug_profile_data(self):
+
+        drug_profile_data = {}
+
+        self.ui_action.ctrl_hotkey("d")
+        self.ui_action.action("enter")
+
+        current_screen = self._get_current_screen(looking_for=["drop_off", "drug_search_list", "drug_profile"])
+
+        if current_screen not in ["drug_profile"]:
+            self.logging.info(f"Unable to open drug profile")
+            return drug_profile_data
+
+        self._handle_pop_ups(search_for=["ok"], look_in_grids=[3, 4])
+
+        self.ui_action.copy()
+        drug_name = pyperclip.paste()
+        self.logging.info(f"Drug Name: {drug_name}")
+
+        self.ui_action.action("tab")
+        self.ui_action.copy()
+        generic_name = pyperclip.paste()
+        self.logging.info(f"Generic Name: {generic_name}")
+
+        din_pos = []
+        pack_size = 0
+
+        search_for = ["din", "pack size"]
+        look_in_grids = [1, 3]
+        search_result = self._find_words_positions(search_for, look_in_grids, right_node=1)
+
+        for word in search_result:
+            if word["word"] == "din" and len(word["positions"]):
+                din_pos = word["positions"][0]["pos_details"]["position"]
+
+            if word["word"] == "pack size" and len(word["positions"]):
+                first_value = word["positions"][0]
+                if "right_node" in first_value.keys():
+                    if len(first_value["right_node"]["position"]):
+                        pack_size_text = first_value["right_node"]["text"]
+                        match = re.search(r"[-+]?\d*\.?\d+", pack_size_text)
+
+                        if match:
+                            pack_size = match.group()
+                            break
+
+        if din_pos:
+            px, py = din_pos
+            px += self.kr_x
+            py += self.kr_y
+
+            self.ui_action.click_at(px, py)
+        else:
+            [self.ui_action.action("tab") for _ in range(16)]
+
+        self.ui_action.sleep(1)
+        [self.ui_action.action("tab") for _ in range(2)]
+        self.ui_action.copy()
+        strength = pyperclip.paste()
+        self.logging.info(f"Drug Strength: {strength}")
+
+        [self.ui_action.action("tab") for _ in range(4)]
+        self.ui_action.copy()
+        form = pyperclip.paste()
+        self.logging.info(f"Drug Form: {form}")
+
+        self.ui_action.action("tab")
+        self.ui_action.copy()
+        route = pyperclip.paste()
+        self.logging.info(f"Drug Route: {route}")
+
+        self.logging.info(f"Drug Pack Size: {pack_size}")
+
+        drug_profile_data = {
+            "drug_name": drug_name,
+            "generic_name": generic_name,
+            "strength": strength,
+            "form": form,
+            "route": route,
+            "pack_size": pack_size
+        }
+
+        self.ui_action.action("f11")
+        current_screen = self._get_current_screen(looking_for=["drop_off"])
+        if current_screen == "drop_off":
+            return drug_profile_data
+
+        return drug_profile_data
+
+    def _search_rx(self, search_string: str, rx_data: dict, existed_rx_db: dict, substitution_allowed: bool):
 
         error_message = f"No RX available for '{search_string}', please update right record in form."
         rx_found = False
@@ -937,72 +1089,170 @@ class KrollUploadPrescription:
             rx_found = True
         elif current_screen == "drug_search_list":
 
-            search_for = ["no records found"]
-            search_result = self._find_words_positions(search_for)
+            def _check_records_availabiltiy():
+                search_for_r = ["no records found"]
+                search_result_r = self._find_words_positions(search_for_r)
 
-            record_available = True
-            for word in search_result:
-                if word["word"] in search_for and len(word["positions"]):
-                    text = word["positions"][0]["pos_details"]["text"]
-                    if "no" in text:
-                        record_available = False
+                records_status = True
+                for rc_word in search_result_r:
+                    if rc_word["word"] in search_for_r and len(rc_word["positions"]):
+                        rc_text = rc_word["positions"][0]["pos_details"]["text"]
+                        if "no" in rc_text:
+                            records_status = False
 
-            if record_available:
-                if len(search_method):  # == "generic":
-                    if existed_rx:
-                        rx_name = existed_rx.get("GenericName", "")
-                        brand_name = existed_rx.get("BrandName", "")
+                self.logging.info(f"Record Status: {records_status}")
+                return records_status
+
+            def _advance_search_with_form(raw_form):
+                form_result = drug_forms.resolve_drug_form(raw_form)
+                standard_form, rx_form_sc = form_result.standard_form, form_result.score
+                self.logging.info(f"Found Standard Form: `{standard_form}` ({rx_form_sc}) for `{raw_form}`")
+                if rx_form_sc > 0.7:
+                    self.ui_action.ctrl_hotkey("a")
+                    self.ui_action.shift_hotkey("tab")
+                    [self.ui_action.action("up") for _ in range(2)]
+                    [self.ui_action.action("tab") for _ in range(5)]
+                    self.ui_action.write_text(standard_form)
+                    [self.ui_action.action("enter") for _ in range(2)]
+
+                    return standard_form
+
+                return ""
+
+            standard_rx_form = ""
+            # check if initial table has records
+            records_available = _check_records_availabiltiy()
+            if records_available:
+                if rx_data.get("Form", ""):
+                    # if rx form is available try to do advance search
+                    standard_rx_form = _advance_search_with_form(rx_data.get("Form"))
+                    self.ui_action.sleep(1)
+                    records_available = _check_records_availabiltiy()
+
+                    # after advance search if no record available back to normal search
+                    if not records_available:
+                        self.ui_action.ctrl_hotkey("a")
+                        self.ui_action.action("enter")
+                        self.ui_action.sleep(1)
+                        records_available = _check_records_availabiltiy()
+
+            # if still no record found look for in-active one
+            if not records_available:
+                self.ui_action.sleep(1)
+                self.ui_action.ctrl_hotkey("a")
+                self.ui_action.action("enter")
+                rx_inactive = True
+
+            records_available = _check_records_availabiltiy()
+
+            if records_available:
+                self.ui_action.sleep(1)
+                table_of = "drug"
+                search_for = {}
+                rt_params = {}
+
+                screenshot = self.ui_action.screenshot()
+                ui_web_agent = UIAnalysis(screenshot, logger=self.logging)
+                res = ui_web_agent.extract_table_data(table_of, search_for, rt_params)
+
+                table_data = res.get("table_data", {}).get("data", {})
+                if table_data:
+                    # collect details of new drug asked for
+                    if existed_rx_db and substitution_allowed:
+                        new_rx_generic = existed_rx_db.get("generic_name")
+                        new_rx_brand = existed_rx_db.get("brand_name")
                     else:
-                        rx_name = rx_data.get("GenericName", "")
-                        brand_name = rx_data.get("BrandName", "")
+                        new_rx_generic = rx_data.get("GenericName", "")
+                        new_rx_brand = rx_data.get("BrandName", "")
 
-                    rx_strength_org = rx_data.get("Strength", "")
-                    rx_form = rx_data["Form"]
+                    new_rx_strength = rx_data.get("Strength", "")
+                    new_rx_form = rx_data["Form"] if not standard_rx_form else standard_rx_form
 
-                    table_of = "drug"
-                    search_record = {
-                        "BrandName": brand_name,
-                        "GenericName": rx_name,
-                        "Strength": rx_strength_org,
-                        "Form": rx_form
+                    new_rx = {
+                        "generic_name": new_rx_generic,
+                        "brand_name": new_rx_brand,
+                        "strength": new_rx_strength,
+                        "form": new_rx_form
                     }
 
-                    record_pos, step_message = self._extract_table_data(table_of, search_record)
+                    self.logging.info(f"Looking for Drug (in table): {new_rx}")
 
-                    if len(record_pos):
+                    # analyzing table data
+                    table_records = table_data.get("table_data")
+                    table_drugs_db = {}
+                    table_drugs_similarity = {}
+                    self.logging.info("Collecting Table Records:")
+                    for rec in table_records:
+                        rec = str(rec)
+                        drug_db = pharmacy_drugs.get_by_din(self.pharmacy_id, table_records[rec]["DIN"])
+                        table_drugs_db[rec] = drug_db[0] if drug_db else {
+                            "brand_name": table_records[rec]["BrandName"],
+                            "generic_name": table_records[rec]["GenericName"]
+                        }
+                        table_drugs_db[rec]["strength"] = table_records[rec]["Strength"]
+
+                        result = drug_forms.resolve_drug_form(table_records[rec]["Form"])
+                        table_drugs_db[rec]["form"], rx_form_score = result.standard_form, result.score
+
+                        table_drugs_similarity[rec] = {
+                            "brand": self._words_similarity(
+                                table_drugs_db[rec]["brand_name"], new_rx["brand_name"], "TableBrand"
+                            ),
+                            "generic": self._words_similarity(
+                                table_drugs_db[rec]["generic_name"], new_rx["generic_name"], "TableGeneric"
+                            ),
+                            "strength": self._words_similarity(
+                                table_drugs_db[rec]["strength"], new_rx["strength"], "TableGeneric"
+                            ),
+                            "form": self._words_similarity(
+                                table_drugs_db[rec]["form"], new_rx["form"], "TableForm"
+                            )
+                        }
+
+                        self.logging.info(f"OCR #{int(rec) + 1}: {table_records[rec]}")
+                        self.logging.info(f"Actual #{int(rec) + 1}: {table_drugs_db[rec]}")
+                        self.logging.info(f"Similarity #{int(rec) + 1}: {table_drugs_similarity[rec]}")
+
+                    # Step 1: filter by all > 0.50
+                    filtered_keys = [
+                        key for key, scores in table_drugs_similarity.items()
+                        if all(value > 0.50 for value in scores.values())
+                    ]
+
+                    # Step 2: collect from table_records only filtered keys
+                    filtered_records = {k: table_records[k] for k in filtered_keys}
+                    self.logging.info(f"Filtered Table Records: {filtered_records}")
+
+                    # Step 3: select record with maximum On Hand
+                    if filtered_records:
+                        best_record_key = max(filtered_records, key=lambda k: int(filtered_records[k]['On Hand']))
+                        best_record = filtered_records[best_record_key]
+                        self.logging.info(f"Found matched record @ {best_record_key}")
+                        self.logging.info(f"Matched record @ {best_record}")
+
+                        table_coors = table_data.get("table_cells")
+                        best_record_pos = table_coors[best_record_key]
+                        self.logging.info(f"Matched record coordinates @ {best_record_pos}")
+
+                        x_s, y_s = [], []
+                        for key in best_record_pos:
+                            x, y, w, h = best_record_pos[key]
+                            x += self.kr_x
+                            y += self.kr_y
+                            x_s.append(x)
+                            y_mean = np.mean([y, y + h]).astype(int)
+                            y_s.append(y_mean)
+
+                        record_pos = [int(np.mean(x_s)), int(np.mean(y_s))]
+                        self.logging.info(f"Record Position: {record_pos}")
+
                         px, py = record_pos
                         self.ui_action.double_click_at(px, py)
                         self.logging.info(f"Found RX using RX details from search list.")
                         rx_found = True
-
-                else:
-                    self.ui_action.action("enter")
-                    rx_found = True
-
-            else:
-                self.ui_action.ctrl_hotkey("a")
-                self.ui_action.action("enter")
-                self.ui_action.action("enter")
-
-                for _ in range(3):
-                    current_screen = self._get_current_screen(looking_for=["drug_profile", "drug_search_list"])
-                    if current_screen == "drug_profile":
-                        rx_inactive = True
-                        rx_found = True
-                    elif current_screen == "drug_search_list":
-
-                        search_for = ["no records found"]
-                        search_result = self._find_words_positions(search_for)
-
-                        record_available = True
-                        for word in search_result:
-                            if word["word"] in search_for and len(word["positions"]):
-                                text = word["positions"][0]["pos_details"]["text"]
-                                if "no" in text:
-                                    record_available = False
-
-                        if not record_available:
-                            break
+                    else:
+                        error_message = (f"Unable to find any matching record for "
+                                         f"{str(new_rx).replace(":", "=")}")
 
         drop_off_screen = False
         loop_count = 0
@@ -1021,96 +1271,159 @@ class KrollUploadPrescription:
         return rx_found, error_message, drop_off_screen, rx_inactive
 
     def _select_alternative_drug(self, search_method, rx_inactive) -> tuple[bool, str]:
+
+        def _get_top_on_hand():
+            self.ui_action.top_of_list()
+            self.ui_action.action(['down'] * 7)
+
+            num_of_scroll = 0
+            alt_drugs_data = []
+
+            table_of = "generic_equivalent"
+            search_for = {}
+            rt_params = {}
+
+            last_screenshot = None
+            for _ in range(10):
+
+                screenshot = self.ui_action.screenshot()
+
+                if last_screenshot is not None:
+                    last_screenshot_array = np.asarray(last_screenshot)[..., :3]
+                    screenshot_array = np.asarray(screenshot)[..., :3]
+
+                    h = last_screenshot_array.shape[0] // 2
+                    a_lower = last_screenshot_array[h:]
+                    b_lower = screenshot_array[h:]
+
+                    equal_pixels = np.all(a_lower == b_lower, axis=2)
+                    similarity = equal_pixels.mean()
+
+                    self.logging.info(f"Screens Similarity: {similarity}")
+
+                    if similarity >= 0.99:
+                        break
+                    else:
+                        num_of_scroll += 1
+
+                    self.logging.info(f"Scroll #{num_of_scroll}")
+
+                self.ui_action.action(['down'] * 8)
+
+                ui_web_agent = UIAnalysis(screenshot, logger=self.logging)
+                res = ui_web_agent.extract_table_data(table_of, search_for, rt_params)
+
+                rec_pos = []
+                rec_on_hand = 0
+                if "table_data" in res:
+                    table_data = res["table_data"]
+
+                    if "data" in table_data:
+                        data = table_data["data"]
+                        if "search_result" in data:
+                            search_result = data["search_result"]
+                            record = search_result["record"]
+                            coors = search_result["coors"]
+
+                            x_s, y_s = [], []
+                            for key in coors:
+                                x, y, w, h = coors[key]
+                                x += self.kr_x
+                                y += self.kr_y
+                                x_s.append(x)
+                                y_mean = np.mean([y, y + h]).astype(int)
+                                y_s.append(y_mean)
+
+                            rec_pos = [int(np.mean(x_s)), int(np.mean(y_s))]
+                            rec_on_hand = int(record["On Hand"])
+
+                            self.logging.info(f"Found Record: {record}")
+                            self.logging.info(f"Coordinates: {coors}")
+                            self.logging.info(f"Record Pos: {rec_pos}")
+
+                alt_drugs_data.append({
+                    "scroll_num": num_of_scroll,
+                    "on_hand": rec_on_hand,
+                    "rec_pos": rec_pos
+                })
+
+                last_screenshot = copy.copy(screenshot)
+
+            self.ui_action.top_of_list()
+            self.logging.info(f"Num of Time Scrolled: {num_of_scroll}")
+
+            return alt_drugs_data
+
+        def _get_top_priority():
+            def to_int(s) -> int:
+                if s is None:
+                    return 0
+                s = str(s).replace(",", "").strip()
+                m = re.search(r"-?\d+", s)
+                return int(m.group()) if m else 0
+
+            def to_float(s) -> float:
+                if s is None:
+                    return 0.0
+                s = str(s).replace(",", "").strip()
+                m = re.search(r"-?\d+(?:\.\d+)?", s)
+                return float(m.group()) if m else 0.0
+
+            def pick_max_on_hand(rows: dict):
+                # keep only records where Pri is a positive integer (1,2,3,...)
+                filtered = [rec for rec in rows.values() if to_int(rec.get("Pri", "")) > 0]
+                best = max(filtered, key=lambda r: to_float(r.get("On Hand", ""))) if filtered else None
+                if not best:
+                    return filtered, None
+
+                # cast Pri -> int, On Hand -> float (return a casted copy)
+                best_cast = copy.deepcopy(best)
+                best_cast["Pri"] = to_int(best_cast.get("Pri", ""))
+                best_cast["On Hand"] = to_float(best_cast.get("On Hand", ""))
+
+                return filtered, best_cast
+
+            self.ui_action.top_of_list()
+
+            table_of = "generic_equivalent"
+            search_for = {}
+            rt_params = {}
+
+            screenshot = self.ui_action.screenshot()
+
+            ui_web_agent = UIAnalysis(screenshot, logger=self.logging)
+            res = ui_web_agent.extract_table_data(table_of, search_for, rt_params)
+
+            filtered_records = []
+            record_with_max_on_hand = {}
+            if "table_data" in res:
+                table_data = res["table_data"]
+                if "data" in table_data:
+                    data = table_data["data"]
+                    if "table_data" in data:
+                        filtered_records, record_with_max_on_hand = pick_max_on_hand(data["table_data"])
+
+            self.logging.info(f"Priority Filtered count: {len(filtered_records)}")
+            self.logging.info(f"Priority Max On Hand record: {record_with_max_on_hand}")
+
+            return filtered_records, record_with_max_on_hand
+
         step_status = True
         step_message = ""
 
-        if search_method == "generic" and rx_inactive:
+        self.logging.info(f"Selecting alternative drug using `{rx_inactive}`")
+
+        selected_top_on_hand = True
+        if rx_inactive:
+            selected_top_on_hand = False
             self.ui_action.alt_hotkey("g")
 
             current_screen = self._get_current_screen(looking_for=["alt_drug_list"])
             if current_screen == "alt_drug_list":
+                top_on_hands = _get_top_on_hand()
 
-                self.ui_action.top_of_list()
-                self.ui_action.action(['down'] * 7)
-
-                num_of_scroll = 0
-                alt_drugs_data = []
-
-                table_of = "generic_equivalent"
-                search_for = {}
-                rt_params = {}
-
-                last_screenshot = None
-                for _ in range(10):
-
-                    screenshot = self.ui_action.screenshot()
-
-                    if last_screenshot is not None:
-                        last_screenshot_array = np.asarray(last_screenshot)[..., :3]
-                        screenshot_array = np.asarray(screenshot)[..., :3]
-
-                        h = last_screenshot_array.shape[0] // 2
-                        a_lower = last_screenshot_array[h:]
-                        b_lower = screenshot_array[h:]
-
-                        equal_pixels = np.all(a_lower == b_lower, axis=2)
-                        similarity = equal_pixels.mean()
-
-                        self.logging.info(f"Screens Similarity: {similarity}")
-
-                        if similarity >= 0.99:
-                            break
-                        else:
-                            num_of_scroll += 1
-
-                        self.logging.info(f"Scroll #{num_of_scroll}")
-
-                    self.ui_action.action(['down'] * 8)
-
-                    ui_web_agent = UIAnalysis(screenshot, logger=self.logging)
-                    res = ui_web_agent.extract_table_data(table_of, search_for, rt_params)
-
-                    rec_pos = []
-                    rec_on_hand = 0
-                    if "table_data" in res:
-                        table_data = res["table_data"]
-
-                        if "data" in table_data:
-                            data = table_data["data"]
-                            if "search_result" in data:
-                                search_result = data["search_result"]
-                                record = search_result["record"]
-                                coors = search_result["coors"]
-
-                                x_s, y_s = [], []
-                                for key in coors:
-                                    x, y, w, h = coors[key]
-                                    x += self.kr_x
-                                    y += self.kr_y
-                                    x_s.append(x)
-                                    y_mean = np.mean([y, y + h]).astype(int)
-                                    y_s.append(y_mean)
-
-                                rec_pos = [int(np.mean(x_s)), int(np.mean(y_s))]
-                                rec_on_hand = int(record["On Hand"])
-
-                                self.logging.info(f"Found Record: {record}")
-                                self.logging.info(f"Coordinates: {coors}")
-                                self.logging.info(f"Record Pos: {rec_pos}")
-
-                    alt_drugs_data.append({
-                        "scroll_num": num_of_scroll,
-                        "on_hand": rec_on_hand,
-                        "rec_pos": rec_pos
-                    })
-
-                    last_screenshot = copy.copy(screenshot)
-
-                self.ui_action.top_of_list()
-                self.logging.info(f"Num of Time Scrolled: {num_of_scroll}")
-
-                if len(alt_drugs_data):
-                    sorted_alt_drugs = sorted(alt_drugs_data, key=lambda r: r["on_hand"], reverse=True)
+                if len(top_on_hands):
+                    sorted_alt_drugs = sorted(top_on_hands, key=lambda r: r["on_hand"], reverse=True)
                     self.logging.info(f"Alternative Drug References, {sorted_alt_drugs}")
 
                     top_on_hand = sorted_alt_drugs[0]
@@ -1128,6 +1441,21 @@ class KrollUploadPrescription:
                         self.ui_action.click_at(px, py)
                         self.ui_action.action("enter")
 
+                        selected_top_on_hand = True
+
+        self.logging.info(f"Selected Highest On Hand Status: {selected_top_on_hand}")
+        if selected_top_on_hand:
+            self._get_rx_on_hand()
+
+        if search_method == "priority":
+            self.ui_action.alt_hotkey("g")
+
+            current_screen = self._get_current_screen(looking_for=["alt_drug_list"])
+            if current_screen == "alt_drug_list":
+                _, priority_record = _get_top_priority()
+                if priority_record:
+                    if priority_record["On Hand"]:
+                        self.logging.info("Select Priority Drug")
                         step_status = True
                         return step_status, ""
 
@@ -1142,56 +1470,41 @@ class KrollUploadPrescription:
                 step_status = True
                 return step_status, ""
 
-        elif search_method == "priority":
-            self.ui_action.alt_hotkey("g")
-
-            current_screen = self._get_current_screen(looking_for=["alt_drug_list"])
-            if current_screen == "alt_drug_list":
-                self.ui_action.top_of_list()
-                self.ui_action.action("enter")
-
-                step_status = True
-                return step_status, ""
-
         return step_status, step_message
 
-    def _get_rx_pack_size(self) -> tuple[bool, str, float]:
-        step_status = False
-        pack_size = 0
+    def _get_rx_on_hand(self) -> float:
+        on_hand = 0
+        current_screen = self._get_current_screen(looking_for=["drop_off"])
+        if current_screen == "drop_off":
 
-        current_screen = self._get_current_screen(looking_for=["drug_profile"])
-        if current_screen == "drug_profile":
-            self._handle_pop_ups(search_for=["ok"], look_in_grids=[3, 4])
-
-            search_for = ["pack size"]
-            look_in_grids = [3]
+            search_for = ["onhand"]
+            look_in_grids = [2]
             search_result = self._find_words_positions(search_for, look_in_grids, right_node=1)
 
             for word in search_result:
-                if word["word"] == "pack size" and len(word["positions"]):
+                if word["word"] == "onhand" and len(word["positions"]):
                     first_value = word["positions"][0]
                     if "right_node" in first_value.keys():
                         if len(first_value["right_node"]["position"]):
-                            pack_size_text = first_value["right_node"]["text"]
-                            match = re.search(r"[-+]?\d*\.?\d+", pack_size_text)
-
+                            on_hand_text = first_value["right_node"]["text"]
+                            on_hand_text = on_hand_text.replace(",", "")
+                            # Extract number (int or float, optional negative)
+                            match = re.search(r"-?\d+(?:\.\d+)?", on_hand_text)
                             if match:
-                                pack_size = match.group()
-                                break
+                                on_hand = float(match.group())
 
-            if pack_size:
-                self.ui_action.action("f11")
-                current_screen = self._get_current_screen(looking_for=["drop_off"])
-                if current_screen == "drop_off":
-                    step_status = True
-                    return step_status, "pack_size", pack_size
+            if on_hand:
+                self.logging.info(f"Found OnHand: {on_hand}")
+            else:
+                self.logging.info(f"Unable find OnHand")
 
-        return step_status, "not able to find pack size", pack_size
+        return on_hand
 
-    def _select_existed_rx(self, rx_data: dict) -> tuple[bool, str, dict]:
+    def _select_existed_rx(self, rx_data: dict) -> tuple[bool, str, dict, dict]:
         step_status = False
         step_message = ""
         current_drug = {}
+        current_drug_db = {}
 
         self.ui_action.action("f3")
 
@@ -1225,25 +1538,94 @@ class KrollUploadPrescription:
 
                 if "data" in table_data:
                     data = table_data["data"]
+                    records = [data["table_data"][key] for key in data["table_data"]]
+                    unique_records = []
+                    seen_dins = set()
+
+                    for record in records:
+                        din = record["DIN"]
+                        if din not in seen_dins:
+                            unique_records.append(record)
+                            seen_dins.add(din)
+
+                    self.logging.info(f"Unique Records: {unique_records}")
+
+                    unique_records_check = []
+                    seen_dins = set()
+                    for drug_1, drug_2 in zip(unique_records[:-1], unique_records[1:]):
+                        drug_1 = pharmacy_drugs.get_by_din(self.pharmacy_id, drug_1["DIN"])
+                        drug_1 = drug_1[0] if drug_1 else None
+
+                        drug_2 = pharmacy_drugs.get_by_din(self.pharmacy_id, drug_2["DIN"])
+                        drug_2 = drug_2[0] if drug_2 else None
+
+                        if drug_1 and drug_2:
+                            brand_similarity = self._words_similarity(
+                                drug_1["brand_name"], drug_2["brand_name"], "Drugs BrandName"
+                            )
+
+                            if brand_similarity < 0.80:
+                                for record in [drug_1, drug_2]:
+                                    din = record["din"]
+                                    if din not in seen_dins:
+                                        unique_records_check.append(record)
+                                        seen_dins.add(din)
+
+                    self.logging.info(f"Unique Records and Different: {unique_records_check}")
+                    row_num = 0
+                    if unique_records_check:
+                        asked_drug = f"{rx_data['BrandName']} {rx_data['Strength']}".strip()    # {rx_data['Form']}
+                        similarity_scores = {}
+                        for record in unique_records_check:
+                            similarity_scores[record['din']] = self._words_similarity(
+                                record['brand_name'], asked_drug, "Drugs Name"
+                            )
+
+                        select_din = max(similarity_scores, key=similarity_scores.get)
+                        self.logging.info(f"Select row with DIN: {select_din}")
+
+                        for record in records:
+                            if str(record["DIN"]) == str(select_din):
+                                break
+                            row_num += 1
+
+                        current_drug_db = [record for record in unique_records_check if
+                                           str(record["din"]) == select_din]
+                        if current_drug_db:
+                            current_drug_db = current_drug_db[0]
+
+                    if not current_drug_db and len(records):
+                        row_num = 0
+                        record = records[row_num]
+                        current_drug_db = pharmacy_drugs.get_by_din(self.pharmacy_id, record["DIN"])
+                        if current_drug_db:
+                            current_drug_db = current_drug_db[0]
+
+                    self.logging.info(f"Select row number: {row_num}")
+                    self.logging.info(f"Current Drug DB: {current_drug_db}")
+
                     if "search_result" in data:
                         search_result = data["search_result"]
                         current_drug = search_result["record"]
 
+                        for _ in range(row_num):
+                            self.ui_action.action("down")
+
                         self.logging.info(f"Found Record: {current_drug}")
 
-                        ex_generic = self._first_word(self._remove_after_first_digit(current_drug["GenericName"]))
-                        generic_similarity = self._words_similarity(ex_generic, rx_search, "Generic")
+                        c_generic = current_drug_db["generic_name"] if current_drug_db else current_drug["GenericName"]
+                        n_generic = rx_data["GenericName"]
+                        generic_similarity = self._words_similarity(c_generic, n_generic, "Generic")
 
-                        if generic_similarity < 0.3:
-                            ex_brand = self._first_word(self._remove_after_first_digit(current_drug["BrandName"]))
-                            brand_similarity = self._words_similarity(ex_brand, rx_search, "Brand")
+                        c_brand = current_drug_db["brand_name"] if current_drug_db else f"{current_drug["BrandName"]}"
+                        n_brand = f"{rx_data["BrandName"]} {rx_data["Strength"]}"
+                        brand_similarity = self._words_similarity(c_brand, n_brand, "Brand")
 
-                            if brand_similarity < 0.3:
-                                current_drug = {}
-
-                        self.ui_action.action("y")
-                        # for _ in range(5):
-                        #     self.ui_action.action("c")
+                        if generic_similarity < 0.5 or brand_similarity < 0.5:
+                            current_drug = {}
+                            current_drug_db = {}
+                        else:
+                            self.ui_action.action("y")
 
         self.logging.info(f"Patient Drug Screen: {step_message}")
 
@@ -1263,11 +1645,11 @@ class KrollUploadPrescription:
                     break
 
             step_status = True
-            return step_status, step_message, current_drug
+            return step_status, step_message, current_drug, current_drug_db
 
         step_message = "something went wrong, please contact support"
 
-        return step_status, step_message, current_drug
+        return step_status, step_message, current_drug, current_drug_db
 
     def _rx_usage_update(self, rx_data: dict, pack_size: float, existed_rx: dict) -> tuple[bool, str]:
         step_status = False
@@ -1690,84 +2072,6 @@ class KrollUploadPrescription:
         return token
 
     @staticmethod
-    def _alphabet_name(text: str) -> str:
-        match = re.search(r'[^A-Za-z\s]', text)  # stop at first char that's NOT a letter or space
-        if match:
-            return text[:match.start()].strip()
-        return text.strip()
-
-    @staticmethod
-    def _first_word_old(text: str, full_text: bool = False) -> str:
-        """
-        • Locate the 1st and (if present) 2nd non-alphabetic, non-space character.
-        • If the very first character of the string is non-alpha  … keep the part
-          *after* it (and, when a 2nd is present, stop *before* the 2nd).
-        • Otherwise …                       keep the part *before* the 1st
-          (or between the 1st and 2nd when a 2nd exists).
-        • Finally, split on whitespace and return the first token.
-        """
-        m1 = NON_ALPHA.search(text)
-
-        if not m1:  # no special chars at all
-            segment = text
-        else:
-            p1 = m1.start()
-            m2 = NON_ALPHA.search(text, p1 + 1)  # look for a 2nd one
-            p2 = m2.start() if m2 else None
-
-            if p1 == 0:  # string starts with a symbol
-                segment = text[p1 + 1: p2] if p2 is not None else text[p1 + 1:]
-            else:  # symbol somewhere inside
-                if p2 is not None:  # two symbols → keep between them
-                    segment = text[p1 + 1: p2]
-                else:  # only one symbol → keep before it
-                    segment = text[:p1]
-
-        # first whitespace-separated token
-        if full_text:
-            return segment.strip()
-        else:
-            return segment.strip().split()[0] if segment.strip() else ''
-
-    @staticmethod
-    def _remove_after_first_digit(text: str, *, strip: bool = True) -> str:
-        """
-        Remove the substring starting at the first numeric character (0-9), inclusive.
-        Examples:
-            "Pantoprazole Sodium40mg" -> "Pantoprazole Sodium"
-            "123ABC" -> ""
-            "NoDigitsHere" -> "NoDigitsHere"
-        """
-        result = DIGIT_CUT.sub('', text)
-        return result.strip() if strip else result
-
-    @staticmethod
-    def _keep_from_first_digit(text: str, *, strip: bool = False, default: str = "") -> str:
-        """
-        Keep the substring starting at the first numeric character (0-9) *inclusive*.
-        Remove everything before it.
-
-        Examples:
-            "Pantoprazole Sodium40mg" -> "40mg"
-            "ABC123DEF"               -> "123DEF"
-            "123ABC"                  -> "123ABC"
-            "NoDigitsHere"            -> ""  (override with default=... if desired)
-
-        Args:
-            text: Input string.
-            strip: Whether to strip() the result (off by default; useful if a space precedes digits you *don't* keep).
-            default: What to return when no digit is found.
-
-        Returns:
-            The kept tail substring, or `default` if no digit exists.
-        """
-        # Substitute leading non-digits with nothing; result starts at first digit (if any).
-        out = LEADING_NON_DIGITS.sub('', text)
-        if out == text and not any(ch.isdigit() for ch in text):  # no digit found
-            return default
-        return out.strip() if strip else out
-
-    @staticmethod
     def _first_numeric(text: str) -> str:
         """
         Return the first numeric value (int or float) exactly as written.
@@ -1788,55 +2092,3 @@ class KrollUploadPrescription:
         self.logging.info(f"{operation} Similarity: {similarity_score} ({word1} || {word2})")
 
         return similarity_score
-
-    def fetch_drug_record(
-            self,
-            din: str = "",
-            company: str = "",
-            brand: str = "",
-            strength: str = "",
-            *,
-            timeout: float = 5.0,
-            raise_on_http_error: bool = False,
-    ) -> Optional[Dict[str, Any]]:
-        """
-        POST to the unified drug search endpoint.
-
-        Params default to "" (empty) per API contract.
-        Returns parsed JSON (dict) on 2xx success; None on error unless raise_on_http_error=True.
-
-        Examples:
-            fetch_drug_record(din="02244062")
-            fetch_drug_record(brand="PainAway")
-            fetch_drug_record(brand="PainAway 200", strength="200 mg caplet")
-        """
-        payload = {
-            "din": din.upper() or "",
-            "company": company.upper() or "",
-            "brand": brand.upper() or "",
-            "strength": strength.upper() or "",
-        }
-
-        try:
-            resp = requests.post(DRUG_SEARCH_ENDPOINT, json=payload, timeout=timeout)
-        except requests.RequestException as exc:  # network / connection error
-            self.logging.info(f"Request error: {exc}")
-            return None
-
-        if raise_on_http_error:
-            try:
-                resp.raise_for_status()
-            except requests.HTTPError as exc:
-                self.logging.info(f"HTTP error: {exc}  (status={resp.status_code})")
-                # still try to return JSON content if any
-                try:
-                    return resp.json()
-                except Exception:
-                    return None
-
-        # For non‑2xx when not raising, just return JSON (may contain empty row)
-        try:
-            return resp.json()
-        except ValueError:
-            self.logging.info("Response was not valid JSON.")
-            return None

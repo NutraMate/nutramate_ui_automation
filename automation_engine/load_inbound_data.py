@@ -215,6 +215,7 @@ class CollectInboundData:
         number_of_docs = 0
         doc_ix = 1
         while True:
+            same_prescription_found = False
             random_doc_name = f"{self._generate_random_name()}.pdf"
             current_doc_path = os.path.join(self.inbound_storage_folder, random_doc_name)
             self.ui_action.sleep(2)
@@ -274,6 +275,7 @@ class CollectInboundData:
                 if content_match:
                     os.remove(current_doc_path)
                     self.logging.info(f"Last 2 PDF files are identical. Removed the current PDF: {current_doc_path}")
+                    same_prescription_found = True
                     break
 
             doc_saved = False
@@ -311,7 +313,9 @@ class CollectInboundData:
                         inbound_screen = True
                         break
 
+            deleted_inbound_doc = False
             if created_work_item and self.delete_inbound:
+                deleted_inbound_doc = True
                 self.ui_action.action('delete')
                 self.ui_action.action('y')
 
@@ -320,7 +324,11 @@ class CollectInboundData:
                     if number_of_docs == self.inbound_count:
                         break
 
-                self.ui_action.action("down")
+                if same_prescription_found:
+                    break
+
+                if not deleted_inbound_doc:
+                    self.ui_action.action("down")
                 continue
 
             return step_status, "Unable to find upload inbound documents button again.", inbound_documents

@@ -30,7 +30,7 @@ import requests
 # Examples:
 #   "http://127.0.0.1:8000/api/pharmacy-drug"
 #   "https://api.mycompany.com/api/pharmacy-drug"
-DRUG_API_URL: str = "http://16.52.85.151/api/pharmacy-drug"
+DRUG_API_URL: str = "http://16.52.90.224/api/pharmacy-drug"
 
 DEFAULT_TIMEOUT = 30  # seconds
 

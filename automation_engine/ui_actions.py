@@ -60,6 +60,14 @@ class UIAction:
 
         pyautogui.doubleClick(x, y)
 
+    def copy(self) -> None:
+        self.logger.info(f"Copying Text")
+        self.sleep(0.2)
+        self.ctrl_hotkey("a")
+        self.sleep(0.1)
+        self.ctrl_hotkey("c")
+        self.sleep(0.2)
+
     def action(self, action=None) -> None:
         self.logger.info(f"Pressing button @ {action}")
 
