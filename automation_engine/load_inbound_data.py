@@ -29,7 +29,7 @@ from . import RXS_EXTRACTOR_URL, ENCRYPT_ENDPOINT, COMPARE_PDF_URL, SCRIPT_TITLE
 class CollectInboundData:
 
     def __init__(self, inbound_storage_folder: str, work_storage_folder: str, work_id: str, unsecured: bool,
-                 delete_inbound: bool, inbound_count: int | None):
+                 delete_inbound: bool, inbound_count: int | None, pharmacy_id: str = "23JNKH2"):
         os.makedirs(inbound_storage_folder, exist_ok=True)
         os.makedirs(work_storage_folder, exist_ok=True)
         logs_file = os.path.join(inbound_storage_folder, "logs.log")
@@ -54,6 +54,7 @@ class CollectInboundData:
         self.unsecured = unsecured
         self.delete_inbound = delete_inbound
         self.inbound_count = inbound_count
+        self.pharmacy_id = pharmacy_id
 
     def execute(self):
         try:
@@ -527,7 +528,7 @@ class CollectInboundData:
         return screen_name
 
     def _detect_green_or_red(self, img, coordinate, smin=80, vmin=60,
-                            green_deg_tol=22, red_deg_tol=16, expand_times=0.5):
+                             green_deg_tol=22, red_deg_tol=16, expand_times=0.5):
         """
         Detect if the expanded region contains green or red pixels (never both).
         - img: PIL.Image (screenshot)
@@ -698,12 +699,12 @@ class CollectInboundData:
         else:
             return False
 
-    @staticmethod
-    def _extract_document_data(file_path):
+    def _extract_document_data(self, file_path):
         with open(file_path, 'rb') as file:
             response = requests.post(
                 RXS_EXTRACTOR_URL,
-                files={"prescription_file": file}
+                files={"prescription_file": file},
+                data={"pharmacy_id": self.pharmacy_id}
             )
 
         return response.json() if response.status_code == 201 else {}

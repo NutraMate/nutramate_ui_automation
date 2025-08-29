@@ -2,7 +2,7 @@ import os
 from furl import furl
 
 
-AWS_GPU = furl("http://44.200.180.255")
+AWS_GPU = furl("http://44.211.30.114")
 RXS_EXTRACTOR_URL = AWS_GPU.copy().add(path="rxs_extractor/upload-prescription").url
 DRUG_SEARCH_ENDPOINT = AWS_GPU.copy().add(path="drugs/search/").url
 

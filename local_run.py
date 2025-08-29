@@ -47,7 +47,8 @@ def collect_inbound_data(
     work_id=None,
     unsecured=False,
     delete_inbound=False,
-    inbound_count=None
+    inbound_count=None,
+    pharmacy_id="23JNKH2"
 ):
     """
     Collect inbound data from storage locations.
@@ -64,6 +65,7 @@ def collect_inbound_data(
             Default is False.
         inbound_count (int, optional): Number of inbound files to process (positive integer).
             Default is None (process all).
+        pharmacy_id (str): Pharmacy ID
 
     Returns:
         Any: Result from the data collection process.
@@ -93,7 +95,8 @@ def collect_inbound_data(
         work_id,
         unsecured=unsecured,
         delete_inbound=delete_inbound,
-        inbound_count=inbound_count
+        inbound_count=inbound_count,
+        pharmacy_id=pharmacy_id
     )
     return inbound.execute()
 
@@ -232,6 +235,11 @@ Examples:
         metavar='N',
         help='Number of inbound files to process (positive integer, default: all)'
     )
+    collect_parser.add_argument(
+        '--pharmacy_id', '-p',
+        required=False,
+        help='Pharmacy ID for associating the prescription'
+    )
 
     args = parser.parse_args()
 
@@ -258,7 +266,10 @@ Examples:
             print(f"Unsecured: {unsecured}")
             print(f"Delete inbound: {delete_inbound}")
             print(f"Inbound count: {inbound_count}")
-            result = collect_inbound_data(args.inbound, args.work, work_id, unsecured, delete_inbound, inbound_count)
+            print(f"Pharmacy ID: {args.pharmacy_id}")
+            result = collect_inbound_data(
+                args.inbound, args.work, work_id, unsecured, delete_inbound, inbound_count, args.pharmacy_id
+            )
             print(f"{result['info']}")
 
     except Exception as e:

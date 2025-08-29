@@ -42,7 +42,7 @@ def run_uploader(exe_path: str | Path,
     timeout : float | None
         Seconds to wait before raising `subprocess.TimeoutExpired`.
     """
-    cmd = [sys.executable, str(exe_path), "upload", "--folder", str(folder_path), "--pharmacy_id", "31JWTY0", "--no-start-over"]
+    cmd = [sys.executable, str(exe_path), "upload", "--folder", str(folder_path), "--pharmacy_id", "31JWTY0"]
     # cmd = [sys.executable, str(exe_path), "collect", "--work-id", "WorkItem_2025-08-14_22-56", "--inbound-count", "2"]
            # "--inbound", str(r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\inbound"),
            # "--work", str(r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage")
@@ -69,7 +69,7 @@ if __name__ == "__main__":
     EXE_PATH = r"local_run.py"
 
     FOLDER_PATH = r"C:\Users\kroll\AppData\Roaming\NutraMate\storage\WorkItem_2025-08-14_22-56\Ygwwp.pdf.enc"
-    FOLDER_PATH = r"C:\Users\kroll\AppData\Roaming\NutraMate\storage\WorkItem_2025-08-16_15-44\Uhwat.pdf.enc"
+    FOLDER_PATH = r"C:\Users\kroll\AppData\Roaming\NutraMate\storage\work_item_new\Sample 11.pdf"
 
     # FOLDER_PATH = r"C:\Users\parag\AppData\Roaming\NedAI\NutramateUIAgent\storage\Chuts.pdf.enc"
     WORKING_DIR = None  # e.g. r"C:\Program Files\NedAI" or leave as None
