@@ -329,6 +329,7 @@ def update_details(
         raise ValueError("Provide at least one of: description, form, strength, route")
 
     url = _join(base or DRUG_API_URL, UPDATE_DETAILS_PATH)
+    url = url.rstrip("/") + "/"
     resp = requests.post(url, headers=_headers({"Content-Type": "application/json"}, token), json=payload, timeout=timeout)
     return _handle(resp)
 
