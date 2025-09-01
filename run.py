@@ -69,7 +69,7 @@ if __name__ == "__main__":
     EXE_PATH = r"local_run.py"
 
     FOLDER_PATH = r"C:\Users\kroll\AppData\Roaming\NutraMate\storage\WorkItem_2025-08-14_22-56\Ygwwp.pdf.enc"
-    FOLDER_PATH = r"C:\Users\kroll\AppData\Roaming\NutraMate\storage\work_item\sample6.pdf"
+    FOLDER_PATH = r"C:\Users\kroll\AppData\Roaming\NutraMate\storage\aug 28\c1cf4909-3b24-4b0b-a6ad-67285d145138.pdf"
 
     # FOLDER_PATH = r"C:\Users\parag\AppData\Roaming\NedAI\NutramateUIAgent\storage\Chuts.pdf.enc"
     WORKING_DIR = None  # e.g. r"C:\Program Files\NedAI" or leave as None

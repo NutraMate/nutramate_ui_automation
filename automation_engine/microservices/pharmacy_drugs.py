@@ -16,6 +16,7 @@ Swagger UI usually at: {base_origin}/swagger/
 
 from __future__ import annotations
 import os
+import re
 import typing as t
 import requests
 
@@ -166,6 +167,8 @@ def get_by_din(
         raise ValueError("din is required")
 
     url = _join(base or DRUG_API_URL, BY_DIN_PATH)
+    digits = re.sub(r"\D", "", str(din))
+    din = str(digits).zfill(8)
     params: dict[str, t.Any] = {"pharmacy_id": pharmacy_id, "din": din}
     if is_active is not None:
         params["is_active"] = "true" if bool(is_active) else "false"

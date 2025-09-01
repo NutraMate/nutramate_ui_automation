@@ -779,7 +779,6 @@ class KrollUploadPrescription:
 
     def _select_rx(self, rx_data: dict, existed_rx: dict = None, existed_rx_db: dict = None) -> tuple[bool, float]:
         drop_off_screen = False
-        # rx_inactive = False
         pack_size = 0
 
         # S1. Choose SelectBy
@@ -797,8 +796,6 @@ class KrollUploadPrescription:
 
         # S2. Check if drug change is required - either strength or form is different
         new_drug_db = {}
-        # existed_drug_info = {}
-
         change_drug = True
         existed_drug_din = existed_rx.get("DIN", "")
         if existed_drug_din:    # if existed_rx available
@@ -868,14 +865,15 @@ class KrollUploadPrescription:
         self.logging.info(f"New Drug from DB: {new_drug_db}")
 
         # S3. Select new drug if required also based on substitution allowed or not
-        # drug_changed_to_new = False
         substitution_allowed = rx_data.get("SubstitutionAllowed", True)
-        if change_drug:     # drug search needed
+        self.logging.info(f"Substitution Allowed?: {substitution_allowed}")
+
+        if change_drug:
             rx_strength = self._first_numeric(rx_data.get("Strength", ""))
             if substitution_allowed:
                 if select_type == "regular" and new_drug_db:
                     rx_search = new_drug_db.get("din", "")
-                else:   # in all case of select_type (Priority, Generic, Brand) will go here
+                else:
                     rx_name = self._first_word(rx_data.get("GenericName", ""), full_text=True)
                     rx_search = f"{rx_name},{rx_strength}"
             else:
@@ -884,7 +882,6 @@ class KrollUploadPrescription:
 
             step_status, drop_off_screen, rx_inactive = self._search_rx(rx_search, rx_data, substitution_allowed)
             if step_status:
-                # drug_changed_to_new = True
                 self.logging.info(f"Searched Rx using: {rx_search}")
             else:
                 return False, pack_size
@@ -911,7 +908,7 @@ class KrollUploadPrescription:
         avoid_generic_equivalent_pop_up()
 
         # S4. Look for generic equivalent only is a drug has been selected and substitution allowed
-        if substitution_allowed:
+        if change_drug and substitution_allowed:
             self._select_alternative_drug(select_type)
 
         # S4.1 Check if there is any pop up for select already generic
@@ -1255,19 +1252,20 @@ class KrollUploadPrescription:
             else:
                 self.response_message = (f"No prescription available for '{search_string}'. "
                                          f"Please update the correct record in the form.")
+
         drop_off_screen = False
         loop_count = 0
         while not drop_off_screen:
             loop_count += 1
+            if loop_count == 3:
+                break
+
             self.ui_action.action("f11")
             current_screen = self._get_current_screen(looking_for=["drop_off", "drug_profile"])
             if current_screen == "drug_profile":
                 self._handle_pop_ups(search_for=["ok"], look_in_grids=[3, 4])
             elif current_screen == "drop_off":
                 drop_off_screen = True
-
-            if loop_count == 3:
-                break
 
         return rx_found, drop_off_screen, rx_inactive
 
@@ -1299,11 +1297,6 @@ class KrollUploadPrescription:
                     match = re.search(r"-?\d+", s)
                     return int(match.group()) if match else 0
 
-                self.ui_action.top_of_list()
-                self.ui_action.action(['down'] * 7)
-
-                num_of_scroll = 0
-
                 table_of = "generic_equivalent"
                 search_for = {}
                 rt_params = {}
@@ -1311,60 +1304,72 @@ class KrollUploadPrescription:
                 seen = set()
                 unique_records = []
 
-                last_screenshot = None
-                for _ in range(10):
+                self.ui_action.top_of_list()
+                self.ui_action.sleep(1)
+                self.ui_action.action(['down'] * 7)
+                self.ui_action.sleep(1)
 
-                    screenshot = self.ui_action.screenshot()
+                loop_count = 0
+                current_screenshot = self.ui_action.screenshot()
 
-                    if last_screenshot is not None:
-                        last_screenshot_array = np.asarray(last_screenshot)[..., :3]
-                        screenshot_array = np.asarray(screenshot)[..., :3]
+                while True:
+                    loop_count += 1
+                    if loop_count == 5:
+                        break
 
-                        h = last_screenshot_array.shape[0] // 2
-                        a_lower = last_screenshot_array[h:]
-                        b_lower = screenshot_array[h:]
-
-                        equal_pixels = np.all(a_lower == b_lower, axis=2)
-                        similarity = equal_pixels.mean()
-
-                        self.logging.info(f"Screens Similarity: {similarity}")
-
-                        if similarity >= 0.99:
-                            break
-                        else:
-                            num_of_scroll += 1
-
-                        self.logging.info(f"Scroll #{num_of_scroll}")
-
-                    self.ui_action.action(['down'] * 8)
-
+                    table_status = ""
                     table_data = {}
+
                     for _ in range(int(self.default_retry/3)):
-                        ui_web_agent = UIAnalysis(screenshot, logger=self.logging)
+                        # collect records from current screenshot
+                        ui_web_agent = UIAnalysis(current_screenshot, logger=self.logging)
                         res = ui_web_agent.extract_table_data(table_of, search_for, rt_params)
 
-                        table_status = res.get("table_data", {}).get("status", "failed")
                         table_message = res.get("table_data", {}).get("message", "")
                         if "no record" in table_message:
                             break
 
-                        if table_status == "failed":
-                            continue
-
+                        table_status = res.get("table_data", {}).get("status", "failed")
                         table_data = res.get("table_data", {}).get("data", {})
+
+                    if table_status == "failed":
+                        self.rx_comment += " Failed to read table from generic equivalent;"
+
+                    # if not data found break immediately
+                    if not table_data.get("table_data", {}):
                         break
 
-                    if table_data:
-                        records = [table_data["table_data"][key] for key in table_data["table_data"]]
+                    # append records into unique records
+                    records = [table_data["table_data"][key] for key in table_data["table_data"]]
+                    for record in records:
+                        record["On Hand"] = clean_on_hand(record["On Hand"])
+                        din = record.get("DIN")
+                        if din and din not in seen:
+                            seen.add(din)
+                            unique_records.append(record)
 
-                        for record in records:
-                            record["On Hand"] = clean_on_hand(record["On Hand"])
-                            din = record.get("DIN")
-                            if din and din not in seen:
-                                seen.add(din)
-                                unique_records.append(record)
+                    # after collect records scroll down 8 times
+                    self.ui_action.action(['down'] * 8)
+                    self.ui_action.sleep(1)
 
-                    last_screenshot = copy.copy(screenshot)
+                    # make current screenshot to last screenshot and collect fresh current screenshot
+                    last_screenshot = copy.deepcopy(current_screenshot)
+                    current_screenshot = self.ui_action.screenshot()
+
+                    # convert them into array and check there similarity
+                    last_screenshot_array = np.asarray(last_screenshot)[..., :3]
+                    current_screenshot_array = np.asarray(current_screenshot)[..., :3]
+
+                    h = last_screenshot_array.shape[0] // 2
+                    a_lower = last_screenshot_array[h:]
+                    b_lower = current_screenshot_array[h:]
+
+                    equal_pixels = np.all(a_lower == b_lower, axis=2)
+                    similarity = equal_pixels.mean()
+                    self.logging.info(f"Screens Similarity: {similarity}")
+
+                    if similarity >= 0.99:
+                        break
 
                 self.ui_action.top_of_list()
                 self.logging.info(f"Alternative Drugs Count: {len(unique_records)}")
@@ -1458,7 +1463,7 @@ class KrollUploadPrescription:
                 for _ in range(2):
                     self.ui_action.action("tab")
                 self.ui_action.action("space")
-                self.ui_action.sleep(1)
+                self.ui_action.sleep(4)
 
                 table_of, p_search_for, rt_params = "patient_drug", {}, {}
 
@@ -1478,7 +1483,7 @@ class KrollUploadPrescription:
 
                 return False, current_drug, current_drug_db
 
-            if patient_rxs:
+            if patient_rxs.get("table_data", {}):
                 records = [patient_rxs["table_data"][key] for key in patient_rxs["table_data"]]
                 self.logging.info(f"Filtered Rxs Count: {len(records)}")
 
@@ -1571,7 +1576,7 @@ class KrollUploadPrescription:
                     asked_generic += f" {rx_data.get("Strength", "").replace(" ", "")}"
 
                 rxs_generics_similarity = [
-                    {uq_rx_generic: self._words_similarity(uq_rx_generic, asked_generic, "Generic")}
+                    {uq_rx_generic: self._words_similarity(uq_rx_generic, asked_generic, "Generic", "partial")}
                     for uq_rx_generic in possible_generics.keys()
                 ]
                 self.logging.info(f"Unique Generic Similarities: {rxs_generics_similarity}")
@@ -1602,7 +1607,7 @@ class KrollUploadPrescription:
                     copied_status = self._words_similarity(
                         current_drug['Status'], 'copied', 'Rx Copied?', 'partial'
                     )
-                    if copied_status > 0.7:
+                    if copied_status > 0.9:
                         msg = f"Cannot proceed further - this drug has already been copied. "
                         msg += f"{current_drug_db['din']} - {current_drug_db['drug']}"
                         self.logging.info(msg)
@@ -1773,6 +1778,7 @@ class KrollUploadPrescription:
         self.ui_action.action("tab")
         self.ui_action.action("tab")
         self.ui_action.write_text(self.rx_comment)
+        self.rx_comment = "Rx filled by AI;"
         self.ui_action.sleep(1)
 
         return True
