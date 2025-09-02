@@ -184,6 +184,7 @@ class CollectInboundData:
         for _ in range(3):      # 4 for other than pending (3)
             self.ui_action.action("tab")
 
+        # correct sorting of pending list
         search_for = ["inbound documents"]
         look_in_grids = [1]
         search_result = self._find_words_positions(search_for, look_in_grids)
@@ -206,7 +207,6 @@ class CollectInboundData:
                     cy += self.kr_y + 5
                     self.ui_action.click_at(cx, cy)
                     self.ui_action.sleep(1)
-
                 break
 
         # work item folder creation
@@ -284,6 +284,7 @@ class CollectInboundData:
                 if os.path.exists(current_doc_path):
                     doc_saved = True
                     self.logging.info(f"Saved document: {current_doc_path}")
+                    inbound_documents.append(current_doc_path)
                     break
 
             if not doc_saved:
@@ -616,6 +617,7 @@ class CollectInboundData:
         log_function(message)
         self.logging.save_log()
 
+        self.ui_action.sleep(2)
         if alt_key:
             manager = WinSoftwareManager(keyword=SCRIPT_TITLE, logger=self.logging)
             manager.get_all_titles()
