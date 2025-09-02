@@ -57,7 +57,7 @@ class KrollUploadPrescription:
         self.start_over = start_over
         self.copy_over_without_strength = True
         self.keep_updating_drugs = False
-        self.form_length_in_drug_search = "short"   # full
+        self.form_length_in_drug_search = "full"   # short
 
         self.flow_config_path = prescription_flow_file
         self.automation_flow = self._load_flow_from_config(start_over)
@@ -253,14 +253,17 @@ class KrollUploadPrescription:
             drugs_db = pharmacy_drugs.count_by_pharmacy(self.pharmacy_id)
             self.logging.info(f"Pharmacy ID: {self.pharmacy_id}")
             drugs_count = drugs_db.get("total", 0)
+            active_drugs_count = drugs_db.get("active", 0)
+            in_active_drugs_count = drugs_db.get("inactive", 0)
+
             self.logging.info(f"Total Drug Count: {drugs_count}")
+            self.logging.info(f"Active Drug Count: {active_drugs_count}")
+            self.logging.info(f"In-Active Drug Count: {in_active_drugs_count}")
 
-            if not drugs_count:
-                self.response_message = "No drug data found. Please upload to continue."
+            if not all((drugs_count, active_drugs_count, in_active_drugs_count)):
+                self.response_message = (f"Active or inactive drugs are missing from the database. "
+                                         f"Please upload {drugs_db} to continue.")
                 return False
-
-            self.logging.info(f"Active Drug Count: {drugs_db.get("active", 0)}")
-            self.logging.info(f"In-Active Drug Count: {drugs_db.get("inactive", 0)}")
 
             manager = WinSoftwareManager(keyword="", logger=self.logging)
 
@@ -1096,10 +1099,12 @@ class KrollUploadPrescription:
                     self.logging.info(f"Looking for Drug (in table): {new_rx}")
 
                     records = [table_data["table_data"][key] for key in table_data["table_data"]]
+                    records = self._update_ocr_records_din(records)
                     self.logging.info(f"Drugs List Count: {len(records)}")
 
                     # collect pharmacy database of each
                     db_records = []
+                    missing_dins = []
                     for record in records:
                         drug_db = pharmacy_drugs.get_by_din(self.pharmacy_id, record["DIN"])
                         drug_db = drug_db[0] if drug_db else {}
@@ -1124,131 +1129,137 @@ class KrollUploadPrescription:
                             self.logging.info(f"Found DB info using {record["DIN"]}: {drug_db}")
                             db_records.append(drug_db)
                         else:
+                            missing_dins.append(record["DIN"])
                             self.logging.info(f"Not-Found DB info using {record["DIN"]}")
 
-                    # create grouping, level 1 -> form, level 2 -> strength, level 3 -> generic of brand name
-                    def group_inventory(rows, substitution_allowed_default: bool = True, form_length: str = "short"):
-                        """
-                        Group schema:
-                          level 1: form (lowercased)
-                              - short: first contiguous letters at start (e.g., 'TAB (Tablet)' -> 'tab')
-                              - full : entire form string as-is (lowercased, trimmed)
-                          level 2: strength (lowercased)
-                          level 3: generic_name if substitution allowed, else brand_name (lowercased)
-
-                        :param rows: list[dict]
-                        :param substitution_allowed_default: default when per-item 'substitution_allowed' is absent
-                        :param form_length: "short" or "full"
-                        :return: nested dict
-                        """
-
-                        def form_key(fs: str) -> str:
-                            fs = str(fs or '')
-                            if form_length.lower() == "full":
-                                return fs.strip().lower()
-
-                            # short form: take initial letters only (handles things like "TAB (Tablet)")
-                            m = re.match(r'[A-Za-z]+', fs)
-                            return (m.group(0) if m else fs.strip()).lower()
-
-                        def strength_key(ss: str) -> str:
-                            return str(ss or '').strip().lower()
-
-                        def level3_key(item: dict) -> str:
-                            # per-item override if provided; else use function default
-                            sub = item.get('substitution_allowed')
-                            if sub is None:
-                                sub = substitution_allowed_default
-                            chosen = item.get('generic_name') if sub else item.get('brand_name')
-                            return str(chosen or '').strip().lower()
-
-                        # nested defaultdicts for incremental grouping
-                        grouped = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
-
-                        for it in rows:
-                            f = form_key(it.get('form', ''))
-                            s = strength_key(it.get('strength', ''))
-                            k3 = level3_key(it)
-                            grouped[f][s][k3].append(it)
-
-                        # recursively convert defaultdicts to plain dicts
-                        def to_dict(obj):
-                            if isinstance(obj, defaultdict):
-                                return {k: to_dict(v) for k, v in obj.items()}
-                            return obj
-
-                        return to_dict(grouped)
-
-                    records_group = group_inventory(
-                        db_records, substitution_allowed, form_length=self.form_length_in_drug_search
-                    )
-                    self.logging.info(f"DB Grouped Data: {records_group}")
-
-                    # check form similarity and pick most similar form
-                    asked_form = new_rx.get("form")
-                    rxs_forms_similarity = [
-                        {uq_rx_form: self._words_similarity(uq_rx_form, asked_form, "Form", "partial")}
-                        for uq_rx_form in records_group.keys()
-                    ]
-                    self.logging.info(f"Forms Similarities: {rxs_forms_similarity}")
-                    closet_form, form_sim_score = max(
-                        ((k, v) for d in rxs_forms_similarity for k, v in d.items()),
-                        key=lambda x: x[1]
-                    )
-                    self.logging.info(f"Proceeding with Form: {closet_form} ({form_sim_score})")
-
-                    # check for most similar strengths
-                    possible_strengths = records_group[closet_form]
-                    asked_strength = new_rx.get("strength")
-                    rxs_strength_similarity = [
-                        {uq_rx_strength: self._words_similarity(uq_rx_strength, asked_strength, "Strength")}
-                        for uq_rx_strength in possible_strengths.keys()
-                    ]
-                    self.logging.info(f"Strength Similarities: {rxs_strength_similarity}")
-                    closet_strength, strength_sim_score = max(
-                        ((k, v) for d in rxs_strength_similarity for k, v in d.items()),
-                        key=lambda x: x[1]
-                    )
-                    self.logging.info(f"Proceeding with Strength: {closet_strength} ({strength_sim_score})")
-
-                    # check for most similar drug
-                    possible_drug_names = possible_strengths[closet_strength]
-                    if substitution_allowed:
-                        asked_strength = new_rx["generic_name"]
-                        operation = "GenericName"
+                    missing_dins = ",".join(missing_dins)
+                    if not db_records:
+                        self.response_message = f"DIN(s) {missing_dins} missing in database — please update drug data."
                     else:
-                        asked_strength = new_rx["brand_name"]
-                        operation = "BrandName"
-                    rxs_name_similarity = [
-                        {uq_rx_name: self._words_similarity(uq_rx_name, asked_strength, operation)}
-                        for uq_rx_name in possible_drug_names.keys()
-                    ]
-                    self.logging.info(f"{operation} Similarities: {rxs_name_similarity}")
-                    closet_name, name_sim_score = max(
-                        ((k, v) for d in rxs_name_similarity for k, v in d.items()),
-                        key=lambda x: x[1]
-                    )
-                    self.logging.info(f"Proceeding with {operation}: {closet_name} ({name_sim_score})")
+                        if missing_dins:
+                            self.rx_comment += f" Missing DIN(s) {missing_dins} in Drug Search;"
 
-                    # from final selection select maximum on hand
-                    possible_drugs = possible_drug_names[closet_name]
-                    self.logging.info(f"Final Filtered Drugs: {possible_drugs}")
+                        # create grouping, level 1 -> form, level 2 -> strength, level 3 -> generic of brand name
+                        def group_inventory(rows, substitution_allowed_default: bool = True, form_length: str = "short"):
+                            """
+                            Group schema:
+                              level 1: form (lowercased)
+                                  - short: first contiguous letters at start (e.g., 'TAB (Tablet)' -> 'tab')
+                                  - full : entire form string as-is (lowercased, trimmed)
+                              level 2: strength (lowercased)
+                              level 3: generic_name if substitution allowed, else brand_name (lowercased)
 
-                    selected_drug = max(possible_drugs, key=lambda x: x['on_hand'])
-                    self.logging.info(f"Final Selected Drug: {selected_drug}")
+                            :param rows: list[dict]
+                            :param substitution_allowed_default: default when per-item 'substitution_allowed' is absent
+                            :param form_length: "short" or "full"
+                            :return: nested dict
+                            """
 
-                    row_num = 0
-                    for rc_idx, rc in enumerate(records):
-                        if rc["DIN"] == selected_drug["din"]:
-                            row_num = rc_idx + 1
-                            break
-                    self.logging.info(f"Selecting row number: {row_num}")
+                            def form_key(fs: str) -> str:
+                                fs = str(fs or '')
+                                if form_length.lower() == "full":
+                                    return fs.strip().lower()
 
-                    if row_num > 1:
-                        [self.ui_action.action('down') for _ in range(row_num - 1)]
+                                # short form: take initial letters only (handles things like "TAB (Tablet)")
+                                m = re.match(r'[A-Za-z]+', fs)
+                                return (m.group(0) if m else fs.strip()).lower()
 
-                    self.ui_action.action("enter")
-                    rx_found = True
+                            def strength_key(ss: str) -> str:
+                                return str(ss or '').strip().lower()
+
+                            def level3_key(item: dict) -> str:
+                                # per-item override if provided; else use function default
+                                sub = item.get('substitution_allowed')
+                                if sub is None:
+                                    sub = substitution_allowed_default
+                                chosen = item.get('generic_name') if sub else item.get('brand_name')
+                                return str(chosen or '').strip().lower()
+
+                            # nested defaultdicts for incremental grouping
+                            grouped = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
+
+                            for it in rows:
+                                f = form_key(it.get('form', ''))
+                                s = strength_key(it.get('strength', ''))
+                                k3 = level3_key(it)
+                                grouped[f][s][k3].append(it)
+
+                            # recursively convert defaultdicts to plain dicts
+                            def to_dict(obj):
+                                if isinstance(obj, defaultdict):
+                                    return {k: to_dict(v) for k, v in obj.items()}
+                                return obj
+
+                            return to_dict(grouped)
+
+                        records_group = group_inventory(
+                            db_records, substitution_allowed, form_length=self.form_length_in_drug_search
+                        )
+                        self.logging.info(f"DB Grouped Data: {records_group}")
+
+                        # check form similarity and pick most similar form
+                        asked_form = new_rx.get("form")
+                        rxs_forms_similarity = [
+                            {uq_rx_form: self._words_similarity(uq_rx_form, asked_form, "Form", "partial")}
+                            for uq_rx_form in records_group.keys()
+                        ]
+                        self.logging.info(f"Forms Similarities: {rxs_forms_similarity}")
+                        closet_form, form_sim_score = max(
+                            ((k, v) for d in rxs_forms_similarity for k, v in d.items()),
+                            key=lambda x: x[1]
+                        )
+                        self.logging.info(f"Proceeding with Form: {closet_form} ({form_sim_score})")
+
+                        # check for most similar strengths
+                        possible_strengths = records_group[closet_form]
+                        asked_strength = new_rx.get("strength")
+                        rxs_strength_similarity = [
+                            {uq_rx_strength: self._words_similarity(uq_rx_strength, asked_strength, "Strength")}
+                            for uq_rx_strength in possible_strengths.keys()
+                        ]
+                        self.logging.info(f"Strength Similarities: {rxs_strength_similarity}")
+                        closet_strength, strength_sim_score = max(
+                            ((k, v) for d in rxs_strength_similarity for k, v in d.items()),
+                            key=lambda x: x[1]
+                        )
+                        self.logging.info(f"Proceeding with Strength: {closet_strength} ({strength_sim_score})")
+
+                        # check for most similar drug
+                        possible_drug_names = possible_strengths[closet_strength]
+                        if substitution_allowed:
+                            asked_strength = new_rx["generic_name"]
+                            operation = "GenericName"
+                        else:
+                            asked_strength = new_rx["brand_name"]
+                            operation = "BrandName"
+                        rxs_name_similarity = [
+                            {uq_rx_name: self._words_similarity(uq_rx_name, asked_strength, operation)}
+                            for uq_rx_name in possible_drug_names.keys()
+                        ]
+                        self.logging.info(f"{operation} Similarities: {rxs_name_similarity}")
+                        closet_name, name_sim_score = max(
+                            ((k, v) for d in rxs_name_similarity for k, v in d.items()),
+                            key=lambda x: x[1]
+                        )
+                        self.logging.info(f"Proceeding with {operation}: {closet_name} ({name_sim_score})")
+
+                        # from final selection select maximum on hand
+                        possible_drugs = possible_drug_names[closet_name]
+                        self.logging.info(f"Final Filtered Drugs: {possible_drugs}")
+
+                        selected_drug = max(possible_drugs, key=lambda x: x['on_hand'])
+                        self.logging.info(f"Final Selected Drug: {selected_drug}")
+
+                        row_num = 0
+                        for rc_idx, rc in enumerate(records):
+                            if rc["DIN"] == selected_drug["din"]:
+                                row_num = rc_idx
+                                break
+                        self.logging.info(f"Selecting row number: {row_num}")
+                        [self.ui_action.action('down') for _ in range(row_num)]
+                        self.ui_action.action("enter")
+
+                        rx_found = True
             else:
                 self.response_message = (f"No prescription available for '{search_string}'. "
                                          f"Please update the correct record in the form.")
@@ -1341,6 +1352,7 @@ class KrollUploadPrescription:
 
                     # append records into unique records
                     records = [table_data["table_data"][key] for key in table_data["table_data"]]
+                    records = self._update_ocr_records_din(records)
                     for record in records:
                         record["On Hand"] = clean_on_hand(record["On Hand"])
                         din = record.get("DIN")
@@ -1412,12 +1424,10 @@ class KrollUploadPrescription:
                     row_num = 0
                     for rc_idx, rc in enumerate(all_generic_eq_records):
                         if rc["DIN"] == selected_alt_drug["DIN"]:
-                            row_num = rc_idx + 1
+                            row_num = rc_idx
                             break
                     self.logging.info(f"Selecting row number: {row_num}")
-
-                    if row_num > 1:
-                        [self.ui_action.action('down') for _ in range(row_num - 1)]
+                    [self.ui_action.action('down') for _ in range(row_num)]
                     self.ui_action.action("enter")
 
         for _ in range(int(self.default_retry/3)):
@@ -1485,6 +1495,7 @@ class KrollUploadPrescription:
 
             if patient_rxs.get("table_data", {}):
                 records = [patient_rxs["table_data"][key] for key in patient_rxs["table_data"]]
+                records = self._update_ocr_records_din(records)
                 self.logging.info(f"Filtered Rxs Count: {len(records)}")
 
                 # collect unique din records
@@ -1501,6 +1512,7 @@ class KrollUploadPrescription:
 
                 # collect pharmacy database of unique din's
                 unique_db_records = []
+                missing_dins = []
                 for record in unique_records:
                     drug_db = pharmacy_drugs.get_by_din(self.pharmacy_id, record["DIN"])
                     drug_db = drug_db[0] if drug_db else {}
@@ -1519,10 +1531,19 @@ class KrollUploadPrescription:
                         self.logging.info(f"Found DB info using {record["DIN"]}: {drug_db}")
                         unique_db_records.append(drug_db)
                     else:
+                        missing_dins.append(record["DIN"])
                         self.logging.info(f"Not-Found DB info using {record["DIN"]}")
 
                 self.logging.info(f"Unique Rxs Count: {len(unique_db_records)}")
                 self.logging.info(f"Unique Rxs DB: {unique_db_records}")
+
+                missing_dins = ",".join(missing_dins)
+                if not unique_db_records:
+                    self.response_message = f"DIN(s) {missing_dins} missing in database — please update drug data."
+                    return False, current_drug, current_drug_db
+
+                if missing_dins:
+                    self.rx_comment += f" Missing DIN(s) {missing_dins} in patient's profile Rxs;"
 
                 # group records, level 1 -> form, level 2 -> generic (+ strength if required)
                 def group_drugs(items, copy_over_without_strength: bool = False):
@@ -1594,14 +1615,12 @@ class KrollUploadPrescription:
                     row_num = 0
                     for rc_idx, rc in enumerate(records):
                         if rc["DIN"] == current_drug_db["din"]:
-                            row_num = rc_idx + 1
+                            row_num = rc_idx
                             current_drug = rc
                             break
 
                     self.logging.info(f"Selecting row number: {row_num}")
-
-                    if row_num > 1:
-                        [self.ui_action.action('down') for _ in range(row_num - 1)]
+                    [self.ui_action.action('down') for _ in range(row_num)]
 
                     # check if drug is already copied
                     copied_status = self._words_similarity(
@@ -1969,9 +1988,10 @@ class KrollUploadPrescription:
             self.logging.error(error_details)
 
         log_function = getattr(self.logging, return_type, None)
-        log_function(str | Exception)
+        log_function(self.response_message)
         self._save_flow_to_config()
         self.logging.save_log()
+        self.ui_action.sleep(2)
 
         manager = WinSoftwareManager(keyword=SCRIPT_TITLE, logger=self.logging)
         manager.get_all_titles()
@@ -2111,6 +2131,15 @@ class KrollUploadPrescription:
         """
         m = NUMBER_RE.search(text)
         return m.group(0) if m else ''
+
+    @staticmethod
+    def _update_ocr_records_din(records):
+        for r_ix, record in enumerate(records):
+            din = record["DIN"]
+            digits = re.sub(r"\D", "", str(din))
+            records[r_ix]["DIN"] = str(digits).zfill(8)
+
+        return records
 
     def _words_similarity(self, word1: str, word2: str, operation: str, method: str = "full") -> float:
         word1 = re.sub(r"\s+", " ", str(word1).lower().strip())

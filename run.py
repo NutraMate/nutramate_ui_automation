@@ -17,6 +17,9 @@ from typing import List, Tuple
 # Set environment variable for local run
 os.environ["LOCAL_RUN"] = "1"
 
+PHARMACY_D_ID = "95ONYM7"
+PHARMACY_T_ID = "31JWTY0"
+
 
 def run_uploader(exe_path: str | Path,
                  folder_path: str | Path,
@@ -42,24 +45,42 @@ def run_uploader(exe_path: str | Path,
     timeout : float | None
         Seconds to wait before raising `subprocess.TimeoutExpired`.
     """
-    cmd = [sys.executable, str(exe_path), "upload", "--folder", str(folder_path), "--pharmacy_id", "31JWTY0"]
+    cmd = [sys.executable, str(exe_path), "upload", "--folder", str(folder_path), "--pharmacy_id", PHARMACY_D_ID]
     # cmd = [sys.executable, str(exe_path), "collect", "--work-id", "WorkItem_2025-08-14_22-56", "--inbound-count", "2"]
            # "--inbound", str(r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\inbound"),
            # "--work", str(r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage")
            # ]
     print(f"\n▶ Running: {' '.join(cmd)}\n")
 
-    cp = subprocess.run(
+    # cp = subprocess.run(
+    #     cmd,
+    #     cwd=working_dir,
+    #     capture_output=True,  # sets stdout/stderr = PIPE for us
+    #     text=True,  # decode bytes -> str using *encoding*
+    #     encoding=encoding,
+    #     timeout=timeout,
+    # )
+    cp = subprocess.Popen(
         cmd,
         cwd=working_dir,
-        capture_output=True,  # sets stdout/stderr = PIPE for us
-        text=True,  # decode bytes -> str using *encoding*
-        encoding=encoding,
-        timeout=timeout,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        shell=False,
     )
 
-    print(cp.stdout, end="")
-    lines: List[str] = cp.stdout.splitlines()  # single pass / no strip-restrip dance
+    out_bytes, _ = cp.communicate()  # bytes
+    # Try UTF-8 first, then fall back to Windows-1252, then finally latin-1
+    for enc in ("utf-8", "cp1252", "latin-1"):
+        try:
+            out_text = out_bytes.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    else:
+        out_text = out_bytes.decode("utf-8", errors="replace")
+
+    print(out_text)
+    lines: List[str] = out_text.splitlines()
 
     return cp.returncode, lines
 
@@ -69,7 +90,7 @@ if __name__ == "__main__":
     EXE_PATH = r"local_run.py"
 
     FOLDER_PATH = r"C:\Users\kroll\AppData\Roaming\NutraMate\storage\WorkItem_2025-08-14_22-56\Ygwwp.pdf.enc"
-    FOLDER_PATH = r"C:\Users\kroll\AppData\Roaming\NutraMate\storage\aug 28\c1cf4909-3b24-4b0b-a6ad-67285d145138.pdf"
+    FOLDER_PATH = r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\WorkItem_2025-09-02_01-05\1.pdf"
 
     # FOLDER_PATH = r"C:\Users\parag\AppData\Roaming\NedAI\NutramateUIAgent\storage\Chuts.pdf.enc"
     WORKING_DIR = None  # e.g. r"C:\Program Files\NedAI" or leave as None
