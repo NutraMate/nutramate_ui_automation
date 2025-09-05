@@ -45,7 +45,7 @@ def run_uploader(exe_path: str | Path,
     timeout : float | None
         Seconds to wait before raising `subprocess.TimeoutExpired`.
     """
-    cmd = [sys.executable, str(exe_path), "upload", "--folder", str(folder_path), "--pharmacy_id", PHARMACY_D_ID]
+    cmd = [sys.executable, str(exe_path), "upload", "--folder", str(folder_path), "--pharmacy_id", PHARMACY_T_ID]
     # cmd = [sys.executable, str(exe_path), "collect", "--work-id", "WorkItem_2025-08-14_22-56", "--inbound-count", "2"]
            # "--inbound", str(r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\inbound"),
            # "--work", str(r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage")
@@ -90,7 +90,7 @@ if __name__ == "__main__":
     EXE_PATH = r"local_run.py"
 
     FOLDER_PATH = r"C:\Users\kroll\AppData\Roaming\NutraMate\storage\WorkItem_2025-08-14_22-56\Ygwwp.pdf.enc"
-    FOLDER_PATH = r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\TEST1\sample4.pdf"
+    FOLDER_PATH = r"C:\Users\kroll\AppData\Roaming\NutraMate\storage\sept 02\Test6.pdf"
 
     # FOLDER_PATH = r"C:\Users\parag\AppData\Roaming\NedAI\NutramateUIAgent\storage\Chuts.pdf.enc"
     WORKING_DIR = None  # e.g. r"C:\Program Files\NedAI" or leave as None

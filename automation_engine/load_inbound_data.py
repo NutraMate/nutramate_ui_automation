@@ -216,16 +216,18 @@ class CollectInboundData:
         number_of_docs = 0
         doc_ix = 1
         while True:
-            same_prescription_found = False
+            # create random name for the document
             random_doc_name = f"{self._generate_random_name()}.pdf"
             current_doc_path = os.path.join(self.inbound_storage_folder, random_doc_name)
             self.ui_action.sleep(2)
 
+            # give print command for selected document
             self.ui_action.ctrl_hotkey("p")
             self.ui_action.sleep(1)
             for char in "micro":
                 self.ui_action.action(char)
 
+            # wait for pop up selection completed to print document
             print_to_pdf = False
             for _ in range(retry):
                 search_for = ["microsoft print to pdf"]
@@ -244,11 +246,13 @@ class CollectInboundData:
                 return step_status, ("Unable to select `Microsoft Print to PDF`, "
                                      "ensure required package ins installed."), inbound_documents
 
+            # print document
             self.ui_action.action("enter")
             self.ui_action.sleep(1)
             self.ui_action.write_text(text=current_doc_path, action="enter")
             self.ui_action.sleep(1)
 
+            # just check if there is confirmation pop up, confirm it
             search_for = ["confirm save as"]
             look_in_grids = [1]
             search_result = self._find_words_positions(search_for, look_in_grids)
@@ -261,6 +265,19 @@ class CollectInboundData:
                     self.ui_action.action("enter")
 
             self.ui_action.sleep(1)
+
+            # check if document has saved successfully
+            doc_saved = False
+            for _ in range(self.default_retry):
+                if os.path.exists(current_doc_path):
+                    doc_saved = True
+                    self.logging.info(f"Saved document: {current_doc_path}")
+                    break
+
+            if not doc_saved:
+                return step_status, "Document maybe too large, taking longer time to save!", inbound_documents
+
+            # check if inbound has already any document and current saved document is same as last
             if len(inbound_documents):
                 last_doc_path = inbound_documents[-1]
                 self.logging.info(f"Document Size: {len(inbound_documents)}")
@@ -276,19 +293,11 @@ class CollectInboundData:
                 if content_match:
                     os.remove(current_doc_path)
                     self.logging.info(f"Last 2 PDF files are identical. Removed the current PDF: {current_doc_path}")
-                    same_prescription_found = True
                     break
 
-            doc_saved = False
-            for _ in range(self.default_retry):
-                if os.path.exists(current_doc_path):
-                    doc_saved = True
-                    self.logging.info(f"Saved document: {current_doc_path}")
-                    inbound_documents.append(current_doc_path)
-                    break
-
-            if not doc_saved:
-                return step_status, "Document maybe too large, taking longer time to save!", inbound_documents
+            # if document is new save it into inbound and extract using server
+            number_of_docs += 1
+            inbound_documents.append(current_doc_path)
 
             with OverlayLoader(
                     "Processing Document on Server...", anchor="bottom-center", margin=28
@@ -300,10 +309,15 @@ class CollectInboundData:
                     message = "Process completed! Document is not a valid prescription"
                 ui.complete(message, delay_ms=2000)
 
-            number_of_docs += 1
+            # if user asked to delete document, delete only if it's a prescription
+            deleted_inbound_doc = False
+            if created_work_item and self.delete_inbound:
+                deleted_inbound_doc = True
+                self.ui_action.action('delete')
+                self.ui_action.action('y')
 
+            # check if Kroll has inbound page is opened
             search_for = ["inbound docs"]
-
             inbound_screen = False
             for _ in range(retry):
                 look_in_grids = [2]
@@ -315,22 +329,16 @@ class CollectInboundData:
                         inbound_screen = True
                         break
 
-            deleted_inbound_doc = False
-            if created_work_item and self.delete_inbound:
-                deleted_inbound_doc = True
-                self.ui_action.action('delete')
-                self.ui_action.action('y')
-
             if inbound_screen:
+                # if inbound count is available and it same to number of document break the loop
                 if self.inbound_count:
                     if number_of_docs == self.inbound_count:
                         break
 
-                if same_prescription_found:
-                    break
-
+                # press down only of document is not deleted
                 if not deleted_inbound_doc:
                     self.ui_action.action("down")
+
                 continue
 
             return step_status, "Unable to find upload inbound documents button again.", inbound_documents

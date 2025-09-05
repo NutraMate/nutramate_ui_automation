@@ -1,4 +1,5 @@
 """UI actions."""
+import re
 import time
 
 import pyautogui
@@ -31,6 +32,11 @@ class UIAction:
 
     def write_text(self, text="", action=None, interval=None) -> None:
         self.logger.info(f"Writing Text: {text}")
+        # Replace multiple whitespace (spaces, tabs, newlines) with a single space
+        text = re.sub(r'\s+', ' ', str(text))
+        # Strip leading/trailing spaces
+        text = text.strip()
+        self.logger.info(f"Writing Clean Text: {text}")
         if interval:
             pyautogui.write(str(text), interval=interval)
         else:

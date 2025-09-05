@@ -818,20 +818,6 @@ class KrollUploadPrescription:
                 return False, pack_size
             self.logging.info(f"Collect drug from database: {existed_drug_info}")
 
-            # check if drug form has been changed
-            existed_drug_form = existed_drug_info["form"]
-            rx_form = rx_data.get("Form", "")
-            similar_form = False
-            if rx_form:
-                result = drug_forms.resolve_drug_form(rx_form)
-                rx_standard_form, rx_form_score = result.standard_form, result.score
-                self.logging.info(f"Found Standard Form: `{rx_standard_form}` ({rx_form_score}) for `{rx_form}`")
-                form_similarity = self._words_similarity(existed_drug_form, rx_standard_form, "Form")
-                if form_similarity > 0.5:
-                    similar_form = True
-            else:
-                rx_standard_form = rx_form
-
             # check if strength
             existed_rx_strength = existed_drug_info["strength"]
             rx_strength = rx_data.get("Strength", "").replace(" ", "").lower()
@@ -840,12 +826,12 @@ class KrollUploadPrescription:
             similar_strength = True if strength_similarity > 0.8 else False
 
             # drug change required because strength or form is different
-            if similar_strength and similar_form:
+            if similar_strength:
                 change_drug = False
                 drop_off_screen = True
             else:
                 if existed_rx_db:
-                    rx_form = rx_standard_form.split("(")[0].strip()
+                    rx_form = existed_rx_db.get("form").split("(")[0].strip()
                     new_drug_name = f"{existed_rx_db.get('brand_name')} {rx_strength} {rx_form}"
                     self.logging.info(f"Searching new drug using: {new_drug_name}")
                     pharmacy_drug_db = pharmacy_drugs.search_by_drug(self.pharmacy_id, new_drug_name, limit=1)
@@ -877,7 +863,11 @@ class KrollUploadPrescription:
                 if select_type == "regular" and new_drug_db:
                     rx_search = new_drug_db.get("din", "")
                 else:
-                    rx_name = self._first_word(rx_data.get("GenericName", ""), full_text=True)
+                    rx_name = rx_data.get("GenericName", "")
+                    rx_status = rx_data.get("Status", "Not-Found")
+                    if rx_status == "Not-Found":
+                        rx_name = self._first_word(rx_name)
+
                     rx_search = f"{rx_name},{rx_strength}"
             else:
                 rx_name = rx_data.get("BrandName", "")
@@ -1252,7 +1242,7 @@ class KrollUploadPrescription:
 
                         row_num = 0
                         for rc_idx, rc in enumerate(records):
-                            if rc["DIN"] == selected_drug["din"]:
+                            if rc["DIN"] == selected_drug["din"] and rc["Pack Size"] == selected_drug["pack_size"]:
                                 row_num = rc_idx
                                 break
                         self.logging.info(f"Selecting row number: {row_num}")
@@ -1447,20 +1437,26 @@ class KrollUploadPrescription:
         if current_screen == "patient_profile":
             self._handle_pop_ups(search_for=["ok"], look_in_grids=[3, 4])
 
-            rx_name = f"{rx_data["GenericName"]}"
+            rx_name = f"{rx_data["GenericName"]}"  #
             rx_strength = f"{rx_data["Strength"]}".replace(" ", "")
 
             rx_status = rx_data.get("Status", "Not-Found")
             self.logging.info(f"Rx Status: {rx_status}")
 
+            # filtered_with_strength = False
+            # if rx_status == "Not-Found":
+            #     filter_rxs_with = self._first_word(rx_name)
+            # elif self.copy_over_without_strength:
+            #     filter_rxs_with = rx_name
+            # else:
+            #     filtered_with_strength = True
+            #     filter_rxs_with = f"{rx_name} {rx_strength}"
             filtered_with_strength = False
-            if rx_status == "Not-Found":
-                filter_rxs_with = self._first_word(rx_name)
-            elif self.copy_over_without_strength:
-                filter_rxs_with = rx_name
-            else:
+            if rx_status != "Not-Found" and not self.copy_over_without_strength:
                 filtered_with_strength = True
                 filter_rxs_with = f"{rx_name} {rx_strength}"
+            else:
+                filter_rxs_with = self._first_word(rx_name)
 
             def _get_patient_filtered_rxs(rx_search) -> tuple[bool, dict]:
                 self.ui_action.shift_hotkey("f3")
@@ -1689,7 +1685,7 @@ class KrollUploadPrescription:
     def _rx_usage_update(self, rx_data: dict, pack_size: float, existed_rx: dict) -> bool:
 
         # ---------- 1. Add SIG Instruction in Kroll ----------
-        sig = "1T" if not len(rx_data["Sig-Instruction"]) else rx_data["Sig-Instruction"]
+        sig = " " if not len(rx_data["Sig-Instruction"]) else rx_data["Sig-Instruction"]
         if self.patient_age is not False and self.patient_age <= 14:
             sig = sig.replace("TAKE", "GIVE")
 
