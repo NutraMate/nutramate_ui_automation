@@ -25,13 +25,14 @@ def call_ui_analysis(screenshot, details: dict[str, Any]) -> dict[str, Any]:
         
     try:
         # Use context manager for automatic cleanup
-        screenshot = screenshot.convert("L")
+        # screenshot = screenshot.convert("L")
         with io.BytesIO() as image_io:
-            screenshot.save(image_io, format="JPEG")
+            screenshot.save(image_io, format="PNG", optimize=True)
+            # screenshot.save(image_io, format="JPEG")
             # screenshot.save("screenshot.jpg")
             image_io.seek(0)
             
-            files = {"screenshot": ("screenshot.jpg", image_io, "image/jpeg")}
+            files = {"screenshot": ("screenshot.jpg", image_io, "image/png")}
             data = {"details": json.dumps(details)}
             
             response = requests.post(URL, files=files, data=data, timeout=30)

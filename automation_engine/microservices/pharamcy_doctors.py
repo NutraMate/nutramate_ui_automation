@@ -32,7 +32,7 @@ import requests
 # ---------------------------------------------------------------------------
 # Global base URL (override via env DOCTOR_API_BASE_URL if desired)
 # ---------------------------------------------------------------------------
-base_url: str = os.environ.get("DOCTOR_API_BASE_URL", "http://localhost:8000/doctor")
+base_url: str = "http://16.52.83.178/api/doctors"
 
 
 def _url(path: str) -> str:

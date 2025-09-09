@@ -6,9 +6,12 @@
   <component name="ChangeListManager">
     <list default="true" id="f36e48d6-f109-4311-baa2-fc3078bd81b5" name="Changes" comment="">
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/agent.exe" beforeDir="false" afterPath="$PROJECT_DIR$/agent.exe" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/automation_engine/kroll_upload_prescription.py" beforeDir="false" afterPath="$PROJECT_DIR$/automation_engine/kroll_upload_prescription.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/automation_engine/load_inbound_data.py" beforeDir="false" afterPath="$PROJECT_DIR$/automation_engine/load_inbound_data.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/automation_engine/ui_actions.py" beforeDir="false" afterPath="$PROJECT_DIR$/automation_engine/ui_actions.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/automation_engine/load_inbound_data.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/automation_engine/load_inbound_data_old.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/automation_engine/microservices/pharamcy_doctors.py" beforeDir="false" afterPath="$PROJECT_DIR$/automation_engine/microservices/pharamcy_doctors.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/automation_engine/ui_analysis.py" beforeDir="false" afterPath="$PROJECT_DIR$/automation_engine/ui_analysis.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/prescription_uploader.exe" beforeDir="false" afterPath="$PROJECT_DIR$/prescription_uploader.exe" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/run.py" beforeDir="false" afterPath="$PROJECT_DIR$/run.py" afterDir="false" />
     </list>
@@ -38,6 +41,9 @@
   </component>
   <component name="PropertiesComponent">{
   &quot;keyToString&quot;: {
+    &quot;Python tests.Doctests in pharamcy_doctors (1).executor&quot;: &quot;Debug&quot;,
+    &quot;Python tests.Doctests in pharamcy_doctors (2).executor&quot;: &quot;Run&quot;,
+    &quot;Python tests.Doctests in pharamcy_doctors.executor&quot;: &quot;Run&quot;,
     &quot;Python.data_security.executor&quot;: &quot;Run&quot;,
     &quot;Python.data_security_bulk.executor&quot;: &quot;Run&quot;,
     &quot;Python.kroll_upload_prescription.executor&quot;: &quot;Run&quot;,
@@ -55,51 +61,7 @@
       <recent name="I:\NutraMateAI\UIAutomation" />
     </key>
   </component>
-  <component name="RunManager" selected="Python.run">
-    <configuration name="data_security" type="PythonConfigurationType" factoryName="Python" temporary="true" nameIsGenerated="true">
-      <module name="UIAutomation" />
-      <option name="ENV_FILES" value="" />
-      <option name="INTERPRETER_OPTIONS" value="" />
-      <option name="PARENT_ENVS" value="true" />
-      <envs>
-        <env name="PYTHONUNBUFFERED" value="1" />
-      </envs>
-      <option name="SDK_HOME" value="" />
-      <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$" />
-      <option name="IS_MODULE_SDK" value="true" />
-      <option name="ADD_CONTENT_ROOTS" value="true" />
-      <option name="ADD_SOURCE_ROOTS" value="true" />
-      <option name="SCRIPT_NAME" value="$PROJECT_DIR$/data_security.py" />
-      <option name="PARAMETERS" value="" />
-      <option name="SHOW_COMMAND_LINE" value="false" />
-      <option name="EMULATE_TERMINAL" value="false" />
-      <option name="MODULE_MODE" value="false" />
-      <option name="REDIRECT_INPUT" value="false" />
-      <option name="INPUT_FILE" value="" />
-      <method v="2" />
-    </configuration>
-    <configuration name="kroll_upload_prescription" type="PythonConfigurationType" factoryName="Python" temporary="true" nameIsGenerated="true">
-      <module name="UIAutomation" />
-      <option name="ENV_FILES" value="" />
-      <option name="INTERPRETER_OPTIONS" value="" />
-      <option name="PARENT_ENVS" value="true" />
-      <envs>
-        <env name="PYTHONUNBUFFERED" value="1" />
-      </envs>
-      <option name="SDK_HOME" value="" />
-      <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$/automation_engine" />
-      <option name="IS_MODULE_SDK" value="true" />
-      <option name="ADD_CONTENT_ROOTS" value="true" />
-      <option name="ADD_SOURCE_ROOTS" value="true" />
-      <option name="SCRIPT_NAME" value="$PROJECT_DIR$/automation_engine/kroll_upload_prescription.py" />
-      <option name="PARAMETERS" value="" />
-      <option name="SHOW_COMMAND_LINE" value="false" />
-      <option name="EMULATE_TERMINAL" value="false" />
-      <option name="MODULE_MODE" value="false" />
-      <option name="REDIRECT_INPUT" value="false" />
-      <option name="INPUT_FILE" value="" />
-      <method v="2" />
-    </configuration>
+  <component name="RunManager" selected="Python tests.Doctests in pharamcy_doctors (2)">
     <configuration name="loader" type="PythonConfigurationType" factoryName="Python" temporary="true" nameIsGenerated="true">
       <module name="UIAutomation" />
       <option name="ENV_FILES" value="" />
@@ -144,35 +106,70 @@
       <option name="INPUT_FILE" value="" />
       <method v="2" />
     </configuration>
-    <configuration name="testf" type="PythonConfigurationType" factoryName="Python" temporary="true" nameIsGenerated="true">
+    <configuration name="Doctests in pharamcy_doctors (1)" type="tests" factoryName="Doctests" temporary="true" nameIsGenerated="true">
       <module name="UIAutomation" />
       <option name="ENV_FILES" value="" />
       <option name="INTERPRETER_OPTIONS" value="" />
       <option name="PARENT_ENVS" value="true" />
-      <envs>
-        <env name="PYTHONUNBUFFERED" value="1" />
-      </envs>
       <option name="SDK_HOME" value="" />
-      <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$" />
+      <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$/automation_engine/microservices" />
       <option name="IS_MODULE_SDK" value="true" />
       <option name="ADD_CONTENT_ROOTS" value="true" />
       <option name="ADD_SOURCE_ROOTS" value="true" />
-      <option name="SCRIPT_NAME" value="$PROJECT_DIR$/testf.py" />
-      <option name="PARAMETERS" value="" />
-      <option name="SHOW_COMMAND_LINE" value="false" />
-      <option name="EMULATE_TERMINAL" value="false" />
-      <option name="MODULE_MODE" value="false" />
-      <option name="REDIRECT_INPUT" value="false" />
-      <option name="INPUT_FILE" value="" />
+      <option name="SCRIPT_NAME" value="$PROJECT_DIR$/automation_engine/microservices/pharamcy_doctors.py" />
+      <option name="CLASS_NAME" value="" />
+      <option name="METHOD_NAME" value="" />
+      <option name="FOLDER_NAME" value="" />
+      <option name="TEST_TYPE" value="TEST_SCRIPT" />
+      <option name="PATTERN" value="" />
+      <option name="USE_PATTERN" value="false" />
+      <method v="2" />
+    </configuration>
+    <configuration name="Doctests in pharamcy_doctors (2)" type="tests" factoryName="Doctests" temporary="true" nameIsGenerated="true">
+      <module name="UIAutomation" />
+      <option name="ENV_FILES" value="" />
+      <option name="INTERPRETER_OPTIONS" value="" />
+      <option name="PARENT_ENVS" value="true" />
+      <option name="SDK_HOME" value="" />
+      <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$/automation_engine/microservices" />
+      <option name="IS_MODULE_SDK" value="true" />
+      <option name="ADD_CONTENT_ROOTS" value="true" />
+      <option name="ADD_SOURCE_ROOTS" value="true" />
+      <option name="SCRIPT_NAME" value="$PROJECT_DIR$/automation_engine/microservices/pharamcy_doctors.py" />
+      <option name="CLASS_NAME" value="" />
+      <option name="METHOD_NAME" value="" />
+      <option name="FOLDER_NAME" value="" />
+      <option name="TEST_TYPE" value="TEST_SCRIPT" />
+      <option name="PATTERN" value="" />
+      <option name="USE_PATTERN" value="false" />
+      <method v="2" />
+    </configuration>
+    <configuration name="Doctests in pharamcy_doctors" type="tests" factoryName="Doctests" temporary="true" nameIsGenerated="true">
+      <module name="UIAutomation" />
+      <option name="ENV_FILES" value="" />
+      <option name="INTERPRETER_OPTIONS" value="" />
+      <option name="PARENT_ENVS" value="true" />
+      <option name="SDK_HOME" value="" />
+      <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$/automation_engine/microservices" />
+      <option name="IS_MODULE_SDK" value="true" />
+      <option name="ADD_CONTENT_ROOTS" value="true" />
+      <option name="ADD_SOURCE_ROOTS" value="true" />
+      <option name="SCRIPT_NAME" value="$PROJECT_DIR$/automation_engine/microservices/pharamcy_doctors.py" />
+      <option name="CLASS_NAME" value="" />
+      <option name="METHOD_NAME" value="" />
+      <option name="FOLDER_NAME" value="" />
+      <option name="TEST_TYPE" value="TEST_SCRIPT" />
+      <option name="PATTERN" value="" />
+      <option name="USE_PATTERN" value="false" />
       <method v="2" />
     </configuration>
     <recent_temporary>
       <list>
+        <item itemvalue="Python tests.Doctests in pharamcy_doctors (2)" />
+        <item itemvalue="Python tests.Doctests in pharamcy_doctors (1)" />
+        <item itemvalue="Python tests.Doctests in pharamcy_doctors" />
         <item itemvalue="Python.run" />
         <item itemvalue="Python.loader" />
-        <item itemvalue="Python.testf" />
-        <item itemvalue="Python.data_security" />
-        <item itemvalue="Python.kroll_upload_prescription" />
       </list>
     </recent_temporary>
   </component>
