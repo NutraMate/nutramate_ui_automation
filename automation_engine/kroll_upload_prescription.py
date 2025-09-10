@@ -791,12 +791,12 @@ class KrollUploadPrescription:
                 self._step3__select_doctor()
 
         # select new rx
-        sub_step_status, pack_size = self._select_rx(rx_data, existed_rx, existed_rx_db)
+        sub_step_status, pack_size, drug_changed = self._select_rx(rx_data, existed_rx, existed_rx_db)
         if not sub_step_status:
             return False
 
         # update rx usage
-        sub_step_status = self._rx_usage_update(rx_data, pack_size, existed_rx)
+        sub_step_status = self._rx_usage_update(rx_data, pack_size, existed_rx, drug_changed)
         if not sub_step_status:
             return False
 
@@ -807,7 +807,9 @@ class KrollUploadPrescription:
 
         return True
 
-    def _select_rx(self, rx_data: dict, existed_rx: dict = None, existed_rx_db: dict = None) -> tuple[bool, float]:
+    def _select_rx(
+            self, rx_data: dict, existed_rx: dict = None, existed_rx_db: dict = None
+    ) -> tuple[bool, float, bool]:
         drop_off_screen = False
         pack_size = 0
 
@@ -834,7 +836,7 @@ class KrollUploadPrescription:
             if self.keep_updating_drugs or not existed_rx_db.get("route", ""):
                 update_drug_info = self._get_drug_profile_data()
                 if not update_drug_info:
-                    return False, pack_size
+                    return False, pack_size, change_drug
                 self.logging.info(f"Updated drug database")
 
             din_search_list = pharmacy_drugs.get_by_din(self.pharmacy_id, existed_drug_din)
@@ -842,7 +844,7 @@ class KrollUploadPrescription:
                 existed_drug_info = din_search_list[0]
             else:
                 self.response_message = f"Unable to find a drug with DIN {existed_drug_din} in the database."
-                return False, pack_size
+                return False, pack_size, change_drug
             self.logging.info(f"Collect drug from database: {existed_drug_info}")
 
             # check if strength
@@ -904,13 +906,13 @@ class KrollUploadPrescription:
             if step_status:
                 self.logging.info(f"Searched Rx using: {rx_search}")
             else:
-                return False, pack_size
+                return False, pack_size, change_drug
 
         if not drop_off_screen:
             msg = "Not on the Drop Off screen. Please retry, and if the issue persists, contact support."
             self.logging.error(msg)
             self.response_message = msg
-            return False, pack_size
+            return False, pack_size, change_drug
 
         # S3.1 Check if there is any pop up for select already generic
         def avoid_generic_equivalent_pop_up():
@@ -940,7 +942,7 @@ class KrollUploadPrescription:
             selected_drug_info = self._get_drug_profile_data(pack_size_only=True)
             pack_size = selected_drug_info["pack_size"]
 
-        return True, pack_size
+        return True, pack_size, change_drug
 
     def _get_drug_profile_data(self, pack_size_only: bool = False):
 
@@ -1157,7 +1159,9 @@ class KrollUploadPrescription:
                             self.rx_comment += f" Missing DIN(s) {missing_dins} in Drug Search;"
 
                         # create grouping, level 1 -> form, level 2 -> strength, level 3 -> generic of brand name
-                        def group_inventory(rows, substitution_allowed_default: bool = True, form_length: str = "short"):
+                        def group_inventory(
+                                rows, substitution_allowed_default: bool = True, form_length: str = "short"
+                        ):
                             """
                             Group schema:
                               level 1: form (lowercased)
@@ -1720,7 +1724,8 @@ class KrollUploadPrescription:
                     self.logging.info(msg)
                     self.rx_comment += f" {msg};"
                 else:
-                    msg = f"Didn't copy over, closet {filtered_with} found ({format(sim_score, ".2f")}): {closet_generic}"
+                    msg = (f"Didn't copy over, closet {filtered_with} found ({format(sim_score, ".2f")}): "
+                           f"{closet_generic}")
                     self.logging.info(msg)
                     self.rx_comment += f" {msg};"
 
@@ -1767,7 +1772,7 @@ class KrollUploadPrescription:
 
         return d_name, d_strength, d_form
 
-    def _rx_usage_update(self, rx_data: dict, pack_size: float, existed_rx: dict) -> bool:
+    def _rx_usage_update(self, rx_data: dict, pack_size: float, existed_rx: dict, drug_changed: bool) -> bool:
 
         # ---------- 1. Collect SIG Quantity, Refills and Days ----------
 
@@ -1827,7 +1832,7 @@ class KrollUploadPrescription:
 
         # ---------- 1.2. Check if SIG change needed ----------
         change_sig = True
-        if self.check_sig_change_needed:
+        if self.check_sig_change_needed and not drug_changed:
             curr_usage = self._get_current_usage_data()
             same_qty = str(curr_usage["qty"]) == str(qty)
             self.logging.info(f"Same Qty: {same_qty} ({curr_usage["qty"]}, {qty})")
