@@ -45,20 +45,20 @@ def run_uploader(exe_path: str | Path,
     timeout : float | None
         Seconds to wait before raising `subprocess.TimeoutExpired`.
     """
-    # cmd = [
-    #     sys.executable, str(exe_path), "upload"
-    #     , "--folder", str(folder_path)
-    #     , "--pharmacy_id", PHARMACY_T_ID
-    #     # , "--no-start-over"
-    # ]
     cmd = [
-        sys.executable, str(exe_path), "collect"
-        # , "--work-id", "WorkItem_2025-08-14_22-56"
+        sys.executable, str(exe_path), "upload"
+        , "--folder", str(folder_path)
         , "--pharmacy_id", PHARMACY_T_ID
-        # , "--inbound-count", "2"
-        # , "--inbound", str(r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\inbound")
-        # , "--work", str(r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage")
+        # , "--no-start-over"
     ]
+    # cmd = [
+    #     sys.executable, str(exe_path), "collect"
+    #     # , "--work-id", "WorkItem_2025-08-14_22-56"
+    #     , "--pharmacy_id", PHARMACY_T_ID
+    #     # , "--inbound-count", "2"
+    #     # , "--inbound", str(r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\inbound")
+    #     # , "--work", str(r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage")
+    # ]
 
     print(f"\n▶ Running: {' '.join(cmd)}\n")
 

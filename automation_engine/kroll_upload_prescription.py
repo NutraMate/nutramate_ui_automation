@@ -16,6 +16,7 @@ import pyperclip
 
 import numpy as np
 
+from typing import List
 from rapidfuzz import fuzz
 from datetime import datetime
 from contextlib import ExitStack
@@ -34,10 +35,8 @@ DEFAULT_FLOW_CONFIG = os.path.join(
     BASE_DIR, "configs", "patient_prescription_uploader_flow.yml"
 )
 
-NON_ALPHA = re.compile(r'[^A-Za-z\s]')
 NUMBER_RE = re.compile(r'\d+\.\d+|\d+|\.\d+')
-DIGIT_CUT = re.compile(r'\d.*', flags=re.DOTALL)
-LEADING_NON_DIGITS = re.compile(r'^\D*')
+NONALPHA_SPLIT = re.compile(r'[^A-Z]+')
 
 
 class KrollUploadPrescription:
@@ -1248,13 +1247,15 @@ class KrollUploadPrescription:
                         # check for most similar drug
                         possible_drug_names = possible_strengths[closet_strength]
                         if substitution_allowed:
-                            asked_strength = new_rx["generic_name"]
+                            asked_name = new_rx["generic_name"]
                             operation = "GenericName"
+                            method = "partial"
                         else:
-                            asked_strength = new_rx["brand_name"]
+                            asked_name = new_rx["brand_name"]
                             operation = "BrandName"
+                            method = "full"
                         rxs_name_similarity = [
-                            {uq_rx_name: self._words_similarity(uq_rx_name, asked_strength, operation)}
+                            {uq_rx_name: self._words_similarity(uq_rx_name, asked_name, operation, method)}
                             for uq_rx_name in possible_drug_names.keys()
                         ]
                         self.logging.info(f"{operation} Similarities: {rxs_name_similarity}")
@@ -1520,11 +1521,14 @@ class KrollUploadPrescription:
                 rx_name = f"{rx_data["BrandName"]}"
                 if rx_status != "Not-Found" and not self.copy_over_without_strength:
                     filtered_with_strength = True
-                    filter_rxs_with = f"{rx_name} {rx_strength}"
+                    filter_rxs_with_brand = f"{rx_name} {rx_strength}"
                 else:
-                    filter_rxs_with = self._first_word(rx_name)
+                    filter_rxs_with_brand = self._first_word(rx_name)
 
-                patient_rxs_status, patient_rxs = _get_patient_filtered_rxs(filter_rxs_with)
+                if filter_rxs_with_brand != filter_rxs_with:
+                    patient_rxs_status, patient_rxs = _get_patient_filtered_rxs(filter_rxs_with_brand)
+                else:
+                    self.logging.info(f"Not filtering with brand `{filter_rxs_with_brand}` since both are same.")
 
             # if columns are incorrect
             if not patient_rxs_status:
@@ -2225,33 +2229,35 @@ class KrollUploadPrescription:
             self.logging.info(f"Configuration updated and saved @ {self.flow_config_path}")
 
     @staticmethod
-    def _first_word(text: str, full_text: bool = False) -> str:
-        t = text.upper().strip()
+    def _first_word(text: str) -> str:
+        """
+        New logic:
+          1) Uppercase, trim, and collapse internal spaces.
+          2) Split on any non-alpha characters (spaces, punctuation, digits, etc.).
+          3) Compute average token length.
+          4) Return the first token (LHS→RHS) whose length > average length.
+             If none, return the first token.
+          5) If full_text=True, return the normalized text instead of a token.
+        """
+        if not text:
+            return ""
 
-        # 1) Strip leading symbol if the very first char is non-alpha (original rule)
-        if t and NON_ALPHA.match(t[0]):
-            # keep after the first symbol; if a 2nd symbol exists and comes later, stop before it
-            m2 = NON_ALPHA.search(t, 1)
-            segment = t[1:m2.start()] if m2 and m2.start() > 1 else t[1:]
-            return segment.strip() if full_text else (segment.strip().split()[0] if segment.strip() else '')
+        # 1) Normalize casing and spaces
+        t = " ".join(text.upper().strip().split())
 
-        # 2) If we have an UPPERCASE prefix followed by a hyphen (e.g., APO-*, SANDOZ-*),
-        #    treat it as a tag and keep what's after it.
-        m_hy = re.match(r'^([A-Z]+)-(.+)$', t)
-        if m_hy:
-            rhs = m_hy.group(2).strip()
-            return rhs if full_text else (rhs.split()[0] if rhs else '')
+        # 2) Tokenize on non-alpha; filter out empties
+        tokens: List[str] = [tok for tok in NONALPHA_SPLIT.split(t) if tok]
+        if not tokens:
+            return ""
 
-        # 3) Otherwise, normal case:
-        #    - full_text=True → keep the whole string
-        #    - full_text=False → keep before the first non-alpha (numbers/punct)
-        if full_text:
-            return t
+        # 3) Average token length
+        avg_len = sum(len(tok) for tok in tokens) / len(tokens)
 
-        m1 = NON_ALPHA.search(t)
-        segment = t[:m1.start()] if m1 else t
-        token = segment.strip().split()[0] if segment.strip() else ''
-        return token
+        # 4) First token with length > average; else first token
+        for tok in tokens:
+            if len(tok) > avg_len:
+                return tok
+        return tokens[0]
 
     @staticmethod
     def _first_numeric(text: str) -> str:
