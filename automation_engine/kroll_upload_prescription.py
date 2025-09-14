@@ -862,7 +862,9 @@ class KrollUploadPrescription:
                     rx_form = existed_rx_db.get("form").split("(")[0].strip()
                     new_drug_name = f"{existed_rx_db.get('brand_name')} {rx_strength} {rx_form}"
                     self.logging.info(f"Searching new drug using: {new_drug_name}")
-                    pharmacy_drug_db = pharmacy_drugs.search_by_drug(self.pharmacy_id, new_drug_name, limit=1)
+                    pharmacy_drug_db = pharmacy_drugs.search_by_drug(
+                        self.pharmacy_id, new_drug_name, limit=1, is_active=True
+                    )
                     self.logging.info(f"Found drugs: {pharmacy_drug_db}")
 
                     if pharmacy_drug_db:
@@ -886,25 +888,10 @@ class KrollUploadPrescription:
         self.logging.info(f"Substitution Allowed?: {substitution_allowed}")
 
         if change_drug:
-            rx_strength = self._first_numeric(rx_data.get("Strength", ""))
-            if substitution_allowed:
-                if select_type == "regular" and new_drug_db:
-                    rx_search = new_drug_db.get("din", "")
-                else:
-                    rx_name = rx_data.get("GenericName", "")
-                    rx_status = rx_data.get("Status", "Not-Found")
-                    if rx_status != "Active":
-                        rx_name = self._first_word(rx_name)
-
-                    rx_search = f"{rx_name},{rx_strength}"
-            else:
-                rx_name = rx_data.get("BrandName", "")
-                rx_search = f"{rx_name},{rx_strength}"
-
-            step_status, drop_off_screen, rx_inactive = self._search_rx(rx_search, rx_data, substitution_allowed)
-            if step_status:
-                self.logging.info(f"Searched Rx using: {rx_search}")
-            else:
+            step_status, drop_off_screen, rx_inactive = self._search_rx(
+                rx_data, new_drug_db, select_type, substitution_allowed
+            )
+            if not step_status:
                 return False, pack_size, change_drug
 
         if not drop_off_screen:
@@ -1056,27 +1043,57 @@ class KrollUploadPrescription:
 
         return drug_profile_data
 
-    def _search_rx(self, search_string: str, rx_data: dict, substitution_allowed: bool):
+    def _search_rx(self, rx_data: dict, new_drug_db: dict, select_type: str, substitution_allowed: bool):
         rx_found = False
         rx_inactive = False
 
+        # do initial search
+        rx_name = rx_data.get("GenericName", "") if substitution_allowed else rx_data.get("BrandName", "")
+        rx_strength = self._first_numeric(rx_data.get("Strength", ""))
+        if select_type == "regular" and new_drug_db:
+            rx_search = new_drug_db.get("din", "")
+        else:
+            rx_status = rx_data.get("Status", "Not-Found")
+            if rx_status != "Active":
+                rx_name = self._first_word(rx_name)
+
+            rx_search = f"{rx_name},{rx_strength}" if rx_strength else rx_name
+
+        self.logging.info(f"First attempt drug search using `{rx_search}`")
         self.ui_action.ctrl_hotkey("d")
         self.ui_action.ctrl_hotkey("a")
         self.ui_action.action("backspace")
 
-        self.ui_action.write_text(text=search_string, action="enter")
+        self.ui_action.write_text(text=rx_search, action="enter")
         self.ui_action.sleep(1)
 
         current_screen = self._get_current_screen(looking_for=["drop_off", "drug_search_list", "drug_profile"])
 
         if current_screen in ["drop_off", "drug_profile"]:
-            self.logging.info(f"Found RX directly - {search_string}.")
+            self.logging.info(f"Found RX directly - {rx_search}.")
             rx_found = True
         elif current_screen == "drug_search_list":
 
             # check if initial table has records
             table_of = "drug"
             records_available = self._check_records_availabiltiy(table_of)
+
+            if not records_available:
+                new_rx_name = self._first_word(rx_name)
+                new_rx_search = f"{new_rx_name},{rx_strength}" if rx_strength else new_rx_name
+
+                self.logging.info(f"Second attempt drug search using `{new_rx_search}`")
+                if new_rx_search == rx_search:
+                    self.logging.info(f"Not performing 2nd attempt because searching strings are same")
+                else:
+                    for _ in range(len(rx_search)):
+                        self.ui_action.action("backspace")
+                    self.ui_action.sleep(1)
+
+                    self.ui_action.write_text(new_rx_search)
+                    self.ui_action.action("enter")
+                    self.ui_action.sleep(1)
+                    records_available = self._check_records_availabiltiy(table_of)
 
             if not records_available:
                 self.ui_action.ctrl_hotkey("a")
@@ -1254,10 +1271,18 @@ class KrollUploadPrescription:
                             asked_name = new_rx["brand_name"]
                             operation = "BrandName"
                             method = "full"
-                        rxs_name_similarity = [
-                            {uq_rx_name: self._words_similarity(uq_rx_name, asked_name, operation, method)}
-                            for uq_rx_name in possible_drug_names.keys()
-                        ]
+
+                        rxs_name_similarity = []
+                        for uq_rx_name in possible_drug_names.keys():
+                            if "/" in uq_rx_name or "/" in asked_name:
+                                method = "full"
+
+                            rxs_name_similarity.append({
+                                uq_rx_name: self._words_similarity(
+                                    uq_rx_name, asked_name, operation, method
+                                )
+                            })
+
                         self.logging.info(f"{operation} Similarities: {rxs_name_similarity}")
                         closet_name, name_sim_score = max(
                             ((k, v) for d in rxs_name_similarity for k, v in d.items()),
@@ -1283,7 +1308,7 @@ class KrollUploadPrescription:
 
                         rx_found = True
             else:
-                self.response_message = (f"No prescription available for '{search_string}'. "
+                self.response_message = (f"No prescription available for '{rx_search}'. "
                                          f"Please update the correct record in the form.")
 
         drop_off_screen = False
@@ -1645,12 +1670,15 @@ class KrollUploadPrescription:
                 if not (filtered_with_strength or self.copy_over_without_strength):
                     rx_name += f" {rx_data.get("Strength", "").replace(" ", "")}"
 
-                rxs_generics_similarity = [{
+                rxs_generics_similarity = []
+                for uq_rx_generic in possible_generics.keys():
+                    method = "full" if "/" in uq_rx_generic or "/" in rx_name else "partial"
+                    rxs_generics_similarity.append({
                         uq_rx_generic: self._words_similarity(
-                            uq_rx_generic, rx_name, filtered_with.upper(), "partial"
-                        )}
-                    for uq_rx_generic in possible_generics.keys()
-                ]
+                            uq_rx_generic, rx_name, filtered_with.upper(), method
+                        )
+                    })
+
                 self.logging.info(f"Unique {filtered_with.upper()} Similarities: {rxs_generics_similarity}")
                 closet_generic, sim_score = max(
                     ((k, v) for d in rxs_generics_similarity for k, v in d.items()),
@@ -2289,6 +2317,7 @@ class KrollUploadPrescription:
             similarity_score = Levenshtein.ratio(word1, word2)
         else:
             similarity_score = fuzz.partial_ratio(word1, word2) / 100
+            similarity_score *= 0.95
 
         self.logging.info(f"{operation} Similarity: {similarity_score} ({word1} || {word2})")
 
