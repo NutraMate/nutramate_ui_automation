@@ -69,6 +69,7 @@ ENDPOINTS = {
     "recognize": f"{API_PREFIX}/recognize/",
     "ocr": f"{API_PREFIX}/ocr/",
     "tables": f"{API_PREFIX}/tables/",
+    "pdf_compare": f"{API_PREFIX}/pdf/compare/",
 }
 
 _session: Optional[requests.Session] = None
@@ -300,10 +301,88 @@ def post_many(endpoint_key: str, images: list[Union[str, ImageLike]], *, debug: 
     return resp.json()
 
 
+# --- 2) PDF helper(s) next to other file helpers ---
+def _file_field_from_pdf_path(path: str, as_name: Optional[str] = None) -> Tuple[str, bytes, str]:
+    """Read a PDF from path -> (filename, data, mimetype='application/pdf')."""
+    real = os.path.abspath(path)
+    if not os.path.exists(real):
+        raise FileNotFoundError(real)
+    with open(real, "rb") as f:
+        data = f.read()
+    fname = as_name or os.path.basename(real) or "upload.pdf"
+    # Force application/pdf because guess_type can sometimes return None
+    return (fname, data, "application/pdf")
+
+
+def _file_field_from_pdf_bytes(data: bytes, as_name: Optional[str] = None) -> Tuple[str, bytes, str]:
+    """Wrap raw PDF bytes -> (filename, data, mimetype='application/pdf')."""
+    if not isinstance(data, (bytes, bytearray)):
+        raise TypeError("pdf bytes must be bytes or bytearray")
+    fname = as_name or "upload.pdf"
+    return (fname, bytes(data), "application/pdf")
+
+
+# --- 3) Low-level request just for PDF compare (2 files, different field names) ---
+def _post_pdf_compare(file1: Tuple[str, bytes, str],
+                      file2: Tuple[str, bytes, str],
+                      *,
+                      debug: bool = False,
+                      storage: Optional[str] = None) -> Dict[str, Any]:
+    """POST two PDFs to /pdf/compare/ (multipart/form-data with fields pdf1, pdf2)."""
+    sess = _session_get()
+    url = f"{BASE_URL}{ENDPOINTS['pdf_compare']}"
+
+    files = [
+        ("pdf1", file1),  # (filename, bytes, mimetype)
+        ("pdf2", file2),
+    ]
+
+    data: Dict[str, Any] = {"debug": json.dumps(bool(debug))}
+    if storage:
+        data["storage"] = storage
+
+    resp = sess.post(url, files=files, data=data, timeout=TIMEOUT)
+    resp.raise_for_status()
+    return resp.json()
+
+
+# --- 4) Public API: PDF Compare ---
+def pdf_compare_from_paths(pdf1_path: str,
+                           pdf2_path: str,
+                           *,
+                           debug: bool = False,
+                           storage: Optional[str] = None) -> Dict[str, Any]:
+    """Call /pdf/compare/ with two local PDF file paths."""
+    f1 = _file_field_from_pdf_path(pdf1_path)
+    f2 = _file_field_from_pdf_path(pdf2_path)
+    return _post_pdf_compare(f1, f2, debug=debug, storage=storage)
+
+
+def pdf_compare_from_bytes(pdf1_bytes: bytes,
+                           pdf2_bytes: bytes,
+                           *,
+                           pdf1_name: str = "pdf1.pdf",
+                           pdf2_name: str = "pdf2.pdf",
+                           debug: bool = False,
+                           storage: Optional[str] = None) -> Dict[str, Any]:
+    """Call /pdf/compare/ with in-memory PDF bytes (useful when files are already loaded)."""
+    f1 = _file_field_from_pdf_bytes(pdf1_bytes, pdf1_name)
+    f2 = _file_field_from_pdf_bytes(pdf2_bytes, pdf2_name)
+    return _post_pdf_compare(f1, f2, debug=debug, storage=storage)
+
+
+
 if __name__ == "__main__":
     # Quick smoke test (won't run without a live server)
     set_base_url(os.environ.get("PADDLEOCR_API_BASE", BASE_URL))
     print("Configured BASE_URL:", BASE_URL)
+
+    p1 = r"C:\Users\parag\Downloads\b11.pdf"
+    p2 = r"C:\Users\parag\Downloads\b11.pdf"
+
+    result = pdf_compare_from_paths(p1, p2)
+    print(result)
+    exit()
 
     from PIL import Image
     image_path = r"C:\Users\parag\Downloads\0_original_image.png"

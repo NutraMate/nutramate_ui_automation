@@ -22,7 +22,8 @@ from .ui_actions import UIAction
 from .ui_analysis import UIAnalysis
 from .win_software_controller import WinSoftwareManager
 
-from . import RXS_EXTRACTOR_URL, ENCRYPT_ENDPOINT, COMPARE_PDF_URL, SCRIPT_TITLE
+from .microservices import paddleocr_v3
+from . import RXS_EXTRACTOR_URL, ENCRYPT_ENDPOINT, SCRIPT_TITLE
 
 
 _KROLL_TITLE_RE = re.compile(r'^\d+-.*')
@@ -134,15 +135,16 @@ class CollectInboundData:
             try:
                 hwnd = manager.open_software()
                 manager.center_window(hwnd)
-                (starting_coors, win_width, win_height) = manager.get_window_geometry(hwnd)
+                (starting_coors, window_size) = manager.get_window_geometry(hwnd)
 
                 self.kr_x, self.kr_y = starting_coors
-                self.kr_w, self.kr_h = [win_width, win_height]
+                self.kr_w, self.kr_h = window_size
 
                 self.ui_action.update_coors([self.kr_x, self.kr_y, self.kr_w, self.kr_h])
                 self.logging.info(f"Kroll window coordinates: {((self.kr_x, self.kr_y), (self.kr_w, self.kr_h))}")
                 return True, ""
-            except Exception:
+            except Exception as e:
+                self.logging.info(f"Error: {e}")
                 return False, "Kroll found but failed to open. Please retry or contact support."
 
         ok, msg = _open_kroll()
@@ -431,7 +433,6 @@ class CollectInboundData:
         return True
 
     # -------------------- Utilities --------------------
-
     @staticmethod
     def _encrypt_temp_and_save_old(tmp_path: str, final_path: str, filename: str, mime: str) -> None:
         """Stream-encrypt tmp_path via REST and store ciphertext to final_path."""
@@ -446,47 +447,60 @@ class CollectInboundData:
                 for chunk in resp.iter_content(chunk_size=8192):
                     cipher_out.write(chunk)
 
-    def _find_words_positions(self, search_for: list, look_in_grids: list | None = None,
-                              screen_data=0, right_node=0) -> list:
-        rt_params = {"screen_data": screen_data, "right_node": right_node}
+    def _find_words_positions(
+            self, search_for: list, look_in_grids: list = None, right_node=0
+    ) -> list:
         screenshot = self.ui_action.screenshot()
         ui_web_agent = UIAnalysis(screenshot, logger=self.logging)
-        res = ui_web_agent.find_words_positions(search_for, rt_params)
+        res = ui_web_agent.find_words_positions(search_for, right_node)
 
-        # Keep the order of search_for
-        by_word = {w["word"]: w for w in res["words_positions"]}
-        search_result = [by_word[w] for w in search_for if w in by_word]
+        search_result = []
+        for s_word in search_for:
+            for word in res["words_positions"]:
+                if word["word"] == s_word:
+                    search_result.append(word)
 
         if look_in_grids:
-            for wd in search_result:
-                wd["positions"] = [
-                    pos for pos in wd["positions"]
-                    if pos["pos_details"]["grid"] in look_in_grids
-                ]
+            for word_ix, word_data in enumerate(search_result):
+                for pos_ix, pos_data in enumerate(word_data["positions"]):
+                    pos_details = pos_data["pos_details"]
+                    if pos_details["grid"] not in look_in_grids:
+                        search_result[word_ix]["positions"].pop(pos_ix)
+
             self.logging.info(f"Filtered Word List: {search_result}")
 
         return search_result
 
-    def _get_current_screen(self, looking_for: list | None = None, retry: int = 0,
-                            action_cmd: str = "", repeat_action: bool = False):
-        retry = retry or self.default_retry
-        if action_cmd:
+    def _get_current_screen(
+            self, looking_for: list = None, retry: int = 0, action_cmd: str = "", repeat_action: bool = False
+    ):
+
+        if not retry:
+            retry = self.default_retry
+
+        if len(action_cmd):
             self.ui_action.action(action_cmd)
         current_screen = self._on_which_screen()
+
         for _ in range(retry):
-            if current_screen in (looking_for or []):
+            if current_screen in looking_for:
                 break
-            if repeat_action and action_cmd:
+
+            if repeat_action and len(action_cmd):
                 self.ui_action.action(action_cmd)
+
             current_screen = self._on_which_screen()
+
         return current_screen
 
     def _on_which_screen(self):
         self.ui_action.sleep(1)
+
         screenshot = self.ui_action.screenshot()
         ui_web_agent = UIAnalysis(screenshot, logger=self.logging)
-        res = ui_web_agent.on_which_screen({})
-        return res.get("screen_name", False)
+        screen_name = ui_web_agent.on_which_screen()
+
+        return screen_name
 
     def _detect_green_or_red(
             self, img, coordinate, smin=80, vmin=60, green_deg_tol=22, red_deg_tol=16, expand_times=0.5
@@ -585,7 +599,7 @@ class CollectInboundData:
         self.logging.info(f"[MISS] {label or p.name}: file not found -> {p}")
         return False
 
-    def _compare_pdf(self, pdf_path1, pdf_path2, timeout: int = 30) -> tuple[bool, bool | str]:
+    def _compare_pdf(self, pdf_path1, pdf_path2) -> tuple[bool, bool | str]:
         step_status = False
         ok1 = self.check_file(pdf_path1, "pdf1")
         ok2 = self.check_file(pdf_path2, "pdf2")
@@ -593,18 +607,7 @@ class CollectInboundData:
             raise FileNotFoundError("[ComparePDFs] One or both PDF inputs are missing or empty.")
 
         try:
-            with open(pdf_path1, "rb") as f1, open(pdf_path2, "rb") as f2:
-                files = {
-                    "pdf1": (Path(pdf_path1).name, f1, "application/pdf"),
-                    "pdf2": (Path(pdf_path2).name, f2, "application/pdf"),
-                }
-                resp = requests.post(COMPARE_PDF_URL, files=files, timeout=timeout)
-
-            if resp.status_code != 200:
-                docs_matched = f"API error {resp.status_code}: {resp.text}"
-                return step_status, docs_matched
-
-            data = resp.json()
+            data = paddleocr_v3.pdf_compare_from_paths(pdf_path1, pdf_path2)
             if data.get("status") == "success":
                 step_status = True
                 docs_matched = bool(data.get("identical"))
