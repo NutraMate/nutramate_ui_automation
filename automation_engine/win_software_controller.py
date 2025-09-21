@@ -1,7 +1,9 @@
+import time
 import ctypes
 import win32gui
 import win32con
 import win32api
+from ctypes import wintypes
 
 
 class WinSoftwareManager:
@@ -13,8 +15,11 @@ class WinSoftwareManager:
             keyword (str): The substring to search for in window titles.
         """
         self.keyword = keyword
-        self.windows = self._enumerate_windows()
+        self.windows = []
         self.logger = logger
+
+    def _refresh_windows(self):
+        self.windows = self._enumerate_windows()
 
     @staticmethod
     def _enumerate_windows():
@@ -41,6 +46,7 @@ class WinSoftwareManager:
         Returns:
             A list of all window titles.
         """
+        self._refresh_windows()
         all_titles = [title for hwnd, title in self.windows]
         self.logger.info(f"All available window titles: {all_titles}")
 
@@ -59,22 +65,29 @@ class WinSoftwareManager:
         Raises:
             Exception: If no window is found with the specified keyword.
         """
-        matching_windows = [(hwnd, title) for hwnd, title in self.windows if self.keyword in title]
-        if not matching_windows:
+        self._refresh_windows()
+        kw = self.keyword
+        candidates = [(hwnd, title) for hwnd, title in self.windows if kw in title]
+        if not candidates:
             raise Exception(f"No window found with '{self.keyword}' in its title.")
 
-        hwnd, title = matching_windows[0]
-        self.logger.info(f"[WinManager] Step 1 - Found window: '{title}' (hwnd: {hwnd}).")
+        for hwnd, title in candidates:
+            self.logger.info(f"[WinManager] Step 1 - Found window: '{title}' (hwnd: {hwnd}).")
+            # Restore & foreground
+            win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+            win32gui.SetForegroundWindow(hwnd)
 
-        # Restore the window if it is minimized and bring it to the foreground
-        win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
-        win32gui.SetForegroundWindow(hwnd)
+            # Verify we can get a sane rect (auto-retry inside)
+            starting_corr, window_size = self.get_window_geometry(hwnd)
+            if all(window_size):
+                if full_screen:
+                    win32gui.ShowWindow(hwnd, win32con.SW_MAXIMIZE)
+                    self.logger.info("[WinManager] Full screen mode enabled. Maximizing the window.")
+                return hwnd  # success, first valid
+            else:
+                self.logger.info(f"[WinManager] '{title}' has invalid rect, trying next candidate...")
 
-        if full_screen:
-            win32gui.ShowWindow(hwnd, win32con.SW_MAXIMIZE)
-            self.logger.info("[WinManager] Full screen mode enabled. Maximizing the window.")
-
-        return hwnd
+        raise Exception("All matching windows had invalid geometry after retries.")
 
     def center_window(self, hwnd):
         """
@@ -126,7 +139,7 @@ class WinSoftwareManager:
         height = bottom - top
         self.logger.info(f"[WinManager] Step 3 - Collect Coordinates: ({left}, {top}), {(width, height)}")
 
-        return (left, top), width, height
+        return (left, top), (width, height)
 
     def check_screen_settings(self, required_res=(1920, 1080), required_scaling=125):
         """

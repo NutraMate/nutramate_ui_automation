@@ -1,4 +1,6 @@
 import os
+import io
+import sys
 import base64
 import tempfile
 import requests
@@ -8,6 +10,26 @@ from contextlib import ExitStack
 from datetime import datetime
 
 from . import ENCRYPT_ENDPOINT
+
+try:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    else:
+        sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
+        sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8", errors="replace")
+except Exception:
+    # If reconfigure fails for any reason, fall back to safe printing later
+    pass
+
+
+def _safe_print(s: str):
+    enc = getattr(sys.stdout, "encoding", None) or "utf-8"
+    try:
+        print(s)
+    except UnicodeEncodeError:
+        print(s.encode(enc, "replace").decode(enc, "replace"))
+
 
 LOCAL_RUN = os.getenv("LOCAL_RUN", None)
 
@@ -72,36 +94,35 @@ class Logger:
                     log_file.write(entry + "\n")
             self.info(f"Logs saved to {self.log_path}")
 
-
     def info(self, message):
         entry = self._format_message("INFO", message)
         self.log_entries.append(entry)
         if LOCAL_RUN:
-            print(entry)
+            _safe_print(entry)
 
     def debug(self, message):
         entry = self._format_message("DEBUG", message)
         self.log_entries.append(entry)
         if LOCAL_RUN:
-            print(entry)
+            _safe_print(entry)
 
     def warning(self, message):
         entry = self._format_message("WARNING", message)
         self.log_entries.append(entry)
         if LOCAL_RUN:
-            print(entry)
+            _safe_print(entry)
 
     def error(self, message):
         entry = self._format_message("ERROR", message)
         self.log_entries.append(entry)
         if LOCAL_RUN:
-            print(entry)
+            _safe_print(entry)
 
     def critical(self, message):
         entry = self._format_message("CRITICAL", message)
         self.log_entries.append(entry)
         if LOCAL_RUN:
-            print(entry)
+            _safe_print(entry)
 
     def _format_message(self, level, message):
         return f"[{self._get_timestamp()}] [{level}] {message}"

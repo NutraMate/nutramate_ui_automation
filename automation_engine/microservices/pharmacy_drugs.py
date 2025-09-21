@@ -26,8 +26,8 @@ import requests
 
 # Replace `ip` with your host, keep the path as-is.
 # e.g. "http://127.0.0.1:8000/api/pharmacy-drug"
-DRUG_API_URL: str = "http://16.52.90.224/api/pharmacy-drug"
-DEFAULT_TIMEOUT = 30  # seconds
+DRUG_API_URL: str = "http://3.99.110.242/api/pharmacy-drug"
+DEFAULT_TIMEOUT = 120  # seconds
 
 # Path fragments (change only if your urls.py uses different names)
 UPLOAD_PATH = "upload"

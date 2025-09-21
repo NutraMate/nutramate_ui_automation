@@ -21,7 +21,7 @@ import requests
 # -----------------------------
 # Global config (set this!)
 # -----------------------------
-base_url: str = "http://16.52.90.224/api/"   # e.g., "http://10.0.0.5/api/" or "https://example.com/api/"
+base_url: str = "http://3.99.110.242/api/"   # e.g., "http://10.0.0.5/api/" or "https://example.com/api/"
 
 # Optional: add an auth token if your server needs it
 API_TOKEN: Optional[str] = None  # e.g., "Bearer eyJhbGciOi..."
@@ -75,7 +75,7 @@ def _headers(extra: Optional[Mapping[str, str]] = None) -> Dict[str, str]:
     return h
 
 
-def _post_json(path: str, payload: Any, timeout: float = 15.0) -> Dict[str, Any]:
+def _post_json(path: str, payload: Any, timeout: float = 120.0) -> Dict[str, Any]:
     url = _join_url(path)
     resp = requests.post(url, headers=_headers(), data=json.dumps(payload), timeout=timeout)
     if not (200 <= resp.status_code < 300):

@@ -99,8 +99,8 @@ if __name__ == "__main__":
     # ──── USER-SUPPLIED SETTINGS ───────────────────────────────────────────
     EXE_PATH = r"local_run.py"
 
-    FOLDER_PATH = r"C:\Users\kroll\AppData\Roaming\NutraMate\storage\WorkItem_2025-08-14_22-56\Ygwwp.pdf.enc"
-    FOLDER_PATH = r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\Sept 09\c1.pdf"
+    FOLDER_PATH = r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\Sept 09\c2.pdf"
+    FOLDER_PATH = r"C:\Users\kroll\AppData\Roaming\NutraMate\storage\Sept 20\ta2.pdf"
 
     # FOLDER_PATH = r"C:\Users\parag\AppData\Roaming\NedAI\NutramateUIAgent\storage\Chuts.pdf.enc"
     WORKING_DIR = None  # e.g. r"C:\Program Files\NedAI" or leave as None

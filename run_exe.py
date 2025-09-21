@@ -16,6 +16,8 @@ from typing import List, Tuple
 # Set environment variable for local run
 os.environ["LOCAL_RUN"] = "1"
 
+PHARMACY_D_ID = "95ONYM7"
+PHARMACY_T_ID = "31JWTY0"
 
 def run_uploader(exe_path: str | Path,
                  folder_path: str | Path,
@@ -41,7 +43,21 @@ def run_uploader(exe_path: str | Path,
     timeout : float | None
         Seconds to wait before raising `subprocess.TimeoutExpired`.
     """
-    cmd = [str(exe_path), "upload", "--folder", str(folder_path)]
+    cmd = [
+        str(exe_path), "upload"
+        , "--folder", str(folder_path)
+        , "--pharmacy_id", PHARMACY_T_ID
+        , "--no-start-over"
+    ]
+    cmd = [
+        str(exe_path), "collect"
+        # , "--work-id", "WorkItem_2025-08-14_22-56"
+        , "--pharmacy_id", PHARMACY_T_ID
+        # , "--inbound-count", "2"
+        # , "--inbound", str(r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\inbound")
+        # , "--work", str(r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage")
+    ]
+
     print(f"\n▶ Running: {' '.join(cmd)}\n")
 
     proc = subprocess.Popen(
@@ -71,7 +87,7 @@ def run_uploader(exe_path: str | Path,
 
 if __name__ == "__main__":
     # ──── USER-SUPPLIED SETTINGS ───────────────────────────────────────────
-    EXE_PATH = r"prescription_uploader.exe"
+    EXE_PATH = r"agent.exe"
     FOLDER_PATH = (r"C:\Users\kroll.KFP\AppData\Roaming\NedAI\NutramateUIAgent\storage\Scanned_20250515170053"
                    r"\scanned_d4f49.jpg")
     WORKING_DIR = None  # e.g. r"C:\Program Files\NedAI" or leave as None

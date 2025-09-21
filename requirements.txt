@@ -1,7 +1,9 @@
 furl
 numpy
 requests
+pandas
 pillow
 pyautogui
 PyYAML
 pywin32
+tabulate
