@@ -4,6 +4,7 @@ Prescription upload automation script with command-line interface.
 """
 
 import os
+import tabulate
 import argparse
 import sys
 from pathlib import Path

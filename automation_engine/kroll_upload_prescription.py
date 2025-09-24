@@ -1168,11 +1168,11 @@ class KrollUploadPrescription:
                                 "Pack Size": record["Pack Size"],
                                 "OnHand": record["On Hand"],
                                 "Active": drug_db.get("is_active", False),
-                                "CombinationDrug": False
                             }
 
-                            if any("/" in str(rx_row[col]) for col in ("Strength", "GenericName")):
-                                rx_row["CombinationDrug"] = True
+                            rx_row["CombinationDrug"] = self.is_combination_drug(
+                                rx_row["GenericName"], rx_row["Strength"]
+                            )
 
                             records.append(rx_row)
                         else:
@@ -1192,9 +1192,8 @@ class KrollUploadPrescription:
 
                         # collect relevant drugs to search - combination or regular drugs
                         asked_generic_name = new_rx.get("generic_name")
-                        asked_strength = new_rx.get("strength")
-                        asked_combination_drug = True if any(
-                            "/" in val for val in (asked_generic_name, asked_strength)) else False
+                        asked_strength = new_rx.get("strength").replace(" ", "").replace("-", "/")
+                        asked_combination_drug = self.is_combination_drug(asked_generic_name, asked_strength)
                         self.logging.info(
                             f"Asked Combination Drug? ({asked_generic_name},{asked_strength}):{asked_combination_drug}"
                         )
@@ -1227,7 +1226,7 @@ class KrollUploadPrescription:
                             # filter using forms
                             def form_key(fs: str) -> str:
                                 fs = str(fs or '')
-                                if self.form_length_in_drug_search.lower() == "short":
+                                if self.form_length_in_drug_search.lower() == "full":
                                     return fs.strip().lower()
 
                                 # short form: take initial letters only (handles things like "TAB (Tablet)")
@@ -1621,11 +1620,9 @@ class KrollUploadPrescription:
                             "Form": drug_db.get("form", ""),
                             "Route": drug_db.get("route", ""),
                             "Active": drug_db.get("is_active", False),
-                            "CombinationDrug": False
                         }
 
-                        if any("/" in str(rx_row[col]) for col in ("Strength", "GenericName")):
-                            rx_row["CombinationDrug"] = True
+                        rx_row["CombinationDrug"] = self.is_combination_drug(rx_row["GenericName"], rx_row["Strength"])
 
                         unique_records.append(rx_row)
 
@@ -1643,8 +1640,8 @@ class KrollUploadPrescription:
 
                 # collect relevant drugs to search - combination or regular drugs
                 asked_generic_name = rx_data.get("GenericName", "")
-                rx_strength = rx_data.get("Strength", "")
-                asked_combination_drug = True if any("/" in val for val in (asked_generic_name, rx_strength)) else False
+                rx_strength = rx_data.get("Strength", "").replace(" ", "").replace("-", "/")
+                asked_combination_drug = self.is_combination_drug(asked_generic_name, rx_strength)
                 self.logging.info(
                     f"Asked Combination Drug? ({asked_generic_name},{rx_strength}):{asked_combination_drug}"
                 )
@@ -2408,3 +2405,11 @@ class KrollUploadPrescription:
         self.logging.info(f"{operation} Similarity: {similarity_score} ({word1} || {word2})")
 
         return similarity_score
+
+    @staticmethod
+    def is_combination_drug(gn_name, st_name):
+        g_comb = "/" in gn_name
+        cleaned = re.sub(r'[^0-9/]', '', st_name)
+        s_comb = bool(re.search(r'\d+/\d+', cleaned))
+
+        return any((g_comb, s_comb))
