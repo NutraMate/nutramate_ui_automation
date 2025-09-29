@@ -127,9 +127,37 @@ class KrollUploadPrescription:
             self.automation_flow["process_last_step"] = "selected-doctor"
 
             # Step 4: Upload prescription
+            def meds_per_page():
+                meds = self.pr_data.get("Medicine-Details", []) or []
+                # Use provided PageCount if valid, else default to 1
+                try:
+                    page_count = int(self.pr_data.get("PageCount") or 1)
+                except (TypeError, ValueError):
+                    page_count = 1
+                page_count = max(1, page_count)
+
+                # Start with all pages from 1..page_count initialized to 0
+                page_totals = {p: 0 for p in range(1, page_count + 1)}
+
+                # Count meds per page; default PageNum to 1 if missing/invalid
+                for item in meds:
+                    p = item.get("PageNum", 1)
+                    try:
+                        p = int(p)
+                    except (TypeError, ValueError):
+                        p = 1
+                    if p < 1:
+                        p = 1
+                    page_totals[p] = page_totals.get(p, 0) + 1  # keep counts even if p > page_count
+
+                return page_count, page_totals
+
             rx_count = len(self.pr_data["Medicine-Details"])
             rx_count = str(rx_count)
             self.logging.info(f"Rx Count: {rx_count}")
+
+            pg_count, rx_count_per_page = meds_per_page()
+            self.logging.info(f"Rx Count Per Page: {rx_count_per_page}")
 
             self._capture_qty_pos()
 
@@ -137,7 +165,7 @@ class KrollUploadPrescription:
             step4_details = self.automation_flow["step_4"]
             if not step4_details["status"]:
                 uploaded_pres = getattr(self, step4_details["action"], None)
-                if not uploaded_pres(rx_count):
+                if not uploaded_pres(pg_count, rx_count_per_page):
                     return self._return_response(return_type="error")
                 step4_details["status"] = True
             self.logging.info(f"Step 4 completed successfully: Uploaded prescription.")
@@ -393,7 +421,7 @@ class KrollUploadPrescription:
         patient_found = False
 
         # search patient using phn
-        patient_phn = self.pr_data["Patient-Details"]["PHN"]
+        patient_phn = self.pr_data["Patient-Details"]["PHN"].replace(" ", "")
         if len(patient_phn):
             self.ui_action.write_text(text=patient_phn)
             self.ui_action.action(action="f3")
@@ -566,7 +594,7 @@ class KrollUploadPrescription:
         self.response_message = error_message
         return False
 
-    def _step4__upload_prescription(self, rx_count: str = "0") -> bool:
+    def _step4__upload_prescription(self, page_count, rx_count_per_page: dict) -> bool:
 
         search_for = ["scan script image", "import script image"]
         look_in_grids = [1, 3]
@@ -598,7 +626,6 @@ class KrollUploadPrescription:
 
         current_screen = self._get_current_screen(looking_for=["upload_prescription", "select_prescription"])
         if current_screen in ["upload_prescription", "select_prescription"]:
-
             select_prescription_screen = True if current_screen == "select_prescription" else False
 
             if not select_prescription_screen:
@@ -628,49 +655,33 @@ class KrollUploadPrescription:
                         break
 
             if select_prescription_screen:
-                prescription_added = self._write_prescription_path(rx_count)
+                prescription_added = self._write_prescription_path()
 
                 if prescription_added:
-                    self.ui_action.sleep(1)
-                    search_for = ["# of rxs on page"]
-                    search_result = self._find_words_positions(search_for, right_node=1)
+                    self.ui_action.action("enter")
 
-                    for word in search_result:
-                        if word["word"] in search_for and len(word["positions"]):
-                            first_word = word["positions"][0]
-                            first_value = first_word["pos_details"]
-                            value_text = first_value["text"]
-
-                            if "right_node" in first_word.keys():
-                                if len(first_word["right_node"]["position"]):
-                                    value_text += f" {first_word["right_node"]["text"]}"
-
-                            self.logging.info(f"Updating # of Rx: {value_text} --- {rx_count}")
-
-                            _, py = word["positions"][0]["pos_details"]["position"]
-                            px = word["positions"][0]["pos_details"]["coordinate"][2]
-                            px += self.kr_x
-                            py += self.kr_y
-
+                    current_screen = self._get_current_screen(looking_for=["drop_off"])
+                    if current_screen in ["drop_off"]:
+                        for page_num, rx_count in rx_count_per_page.items():
                             self.ui_action.click_at(px, py)
+                            [self.ui_action.action("tab") for _ in range(2)]
                             self.ui_action.ctrl_hotkey("a")
-                            self.ui_action.write_text(text=f"{rx_count}")
-                            self.ui_action.action("enter")
-                            self.ui_action.sleep(1)
-                            return True
+                            self.ui_action.write_text(rx_count)
 
-                    self.response_message = ("Unable to update prescription count on the page. "
-                                             "Please try again, and if the issue persists, contact support.")
-                    return False
+                            if page_num < page_count:
+                                self.ui_action.ctrl_hotkey("right")
+                                self.ui_action.sleep(1)
+
+                        [self.ui_action.ctrl_hotkey("left") for _ in range(page_count+1)]
+                        self.ui_action.sleep(1)
+                        return True
 
         self.response_message = ("Unable to upload the prescription file. "
                                  "Please try again, and if the issue persists, contact support.")
         return False
 
-    def _write_prescription_path(self, rx_count):
+    def _write_prescription_path(self):
         def _pres_attached_status():
-            self.ui_action.sleep(int(rx_count))
-            loop_count = 0
             for _ in range(int(self.default_retry*3)):
                 search_for_r = ["decoding barcode(s) on page"]
                 search_result_r = self._find_words_positions(search_for_r)
@@ -678,11 +689,8 @@ class KrollUploadPrescription:
                 for rc_word in search_result_r:
                     if rc_word["word"] in search_for_r and not len(rc_word["positions"]):
                         self.logging.info(f"Attached Prescription!")
-                        if loop_count >= 1:
-                            return True
-                        self.logging.info(f"Checking Again")
+                        return True
 
-                loop_count += 1
                 self.ui_action.sleep(1)
                 self.logging.info(f"Attaching Prescription: Decoding Barcode(s) on Pages")
 

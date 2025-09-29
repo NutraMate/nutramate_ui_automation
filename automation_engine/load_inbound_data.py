@@ -23,7 +23,8 @@ from .ui_analysis import UIAnalysis
 from .win_software_controller import WinSoftwareManager
 
 from .microservices import paddleocr_v3
-from . import RXS_EXTRACTOR_URL, ENCRYPT_ENDPOINT, SCRIPT_TITLE
+from .microservices import prescription_extraction
+from . import ENCRYPT_ENDPOINT, SCRIPT_TITLE
 
 
 _KROLL_TITLE_RE = re.compile(r'^\d+-.*')
@@ -57,6 +58,7 @@ class CollectInboundData:
         self.delete_inbound = delete_inbound
         self.inbound_count = inbound_count
         self.pharmacy_id = pharmacy_id
+        self.session = prescription_extraction.build_session()
 
     # -------------------- Small helpers --------------------
 
@@ -183,10 +185,6 @@ class CollectInboundData:
     def _step2__load_inbound_docs(self) -> tuple[bool, str, list]:
         step_status = False
         inbound_documents: list[str] = []
-
-        # Check server status with retry
-        if not self._wait_for(self._check_server_status, retries=self.default_retry):
-            return step_status, "", inbound_documents
 
         # Select inbound on Alt+X page
         inbound_pos = self._find_first_position(["inbound docs"], [2])
@@ -618,42 +616,17 @@ class CollectInboundData:
 
         return step_status, docs_matched
 
-    @staticmethod
-    def _check_server_status():
-        return requests.get(RXS_EXTRACTOR_URL).status_code == 200
-
     def _extract_document_data(self, file_path):
         try:
             if not self.check_file(file_path, "pdf1"):
                 raise FileNotFoundError("[Extraction] PDF input is missing or empty.")
 
-            with open(file_path, "rb") as f:
-                files = {"prescription_file": (Path(file_path).name, f, "application/pdf")}
-                data = {"pharmacy_id": str(self.pharmacy_id)}
-                resp = requests.post(
-                    RXS_EXTRACTOR_URL, files=files, data=data, timeout=300, allow_redirects=False
-                )
-
-            self.logging.info(
-                f"[Extraction] {file_path} -> {resp.status_code} {resp.reason}; url={resp.url}; "
-                f"history={[h.status_code for h in resp.history]}"
+            resp = prescription_extraction.extract_prescription(
+                self.session, self.pharmacy_id, file_path
             )
 
-            try:
-                payload = resp.json()
-            except ValueError:
-                self.logging.warning(f"[Extraction] Non-JSON response for {file_path}: {resp.text[:500]}")
-                return {}
-
-            if resp.status_code in (200, 201):
-                return payload
-
-            # Remove embedded PDF (if present) from returned payload
-            if isinstance(payload, dict) and "PDF" in payload:
-                payload.pop("PDF", None)
-
-            self.logging.warning(f"[Extraction] API error {resp.status_code}: {payload}")
-            return {}
+            payload = resp.get("extracted", {}) or {}
+            return payload
         except Exception as e:
             self.logging.error(f"[Extraction] Failed for {file_path}: {e}")
             return {}

@@ -16,6 +16,9 @@ Endpoints implemented (as per urls.py):
   /api/paddleocr/ocr/
   /api/paddleocr/tables/   (requires table_of)
 
+All four image endpoints above now accept either a single image or **multiple images**.
+You can pass a single path / cv2 / PIL image, or a Python list/tuple of them.
+
 Usage example:
     from paddleocr_v3_client import (
         set_base_url, orientation_from_path, ocr_from_image, tables_from_path
@@ -36,7 +39,7 @@ import io
 import json
 import mimetypes
 import os
-from typing import Any, Dict, Optional, Tuple, Union
+from typing import Any, Dict, Optional, Tuple, Union, List
 
 import requests
 
@@ -95,6 +98,14 @@ def set_base_url(url: str) -> None:
 # Image preparation helpers
 # ------------------------------------
 ImageLike = Union["np.ndarray", "Image.Image"]  # type: ignore[name-defined]
+
+# ------------------------------------
+# Helpers to accept single or multiple images
+# ------------------------------------
+def _ensure_list(obj: Union[str, ImageLike, List[Union[str, ImageLike]]]) -> List[Union[str, ImageLike]]:
+    if isinstance(obj, (list, tuple)):
+        return list(obj)
+    return [obj]  # single -> list of one
 
 
 def _is_cv2_image(obj: Any) -> bool:
@@ -180,13 +191,17 @@ def _post(endpoint_key: str, file_field: Tuple[str, bytes, str], *, debug: bool 
 # Public API: Orientation
 # ------------------------------------
 
-def orientation_from_path(path: str, *, debug: bool = False, storage: Optional[str] = None) -> Dict[str, Any]:
-    """Call /orientation/ with an image path."""
+def orientation_from_path(path: Union[str, List[str]], *, debug: bool = False, storage: Optional[str] = None) -> Dict[str, Any]:
+    """Call /orientation/ with one or many image paths."""
+    if isinstance(path, (list, tuple)):
+        return post_many("orientation", list(path), debug=debug, storage=storage)
     return _post("orientation", _file_field_from_path(path), debug=debug, storage=storage)
 
 
-def orientation_from_image(image: ImageLike, *, debug: bool = False, storage: Optional[str] = None) -> Dict[str, Any]:
-    """Call /orientation/ with a cv2/PIL image."""
+def orientation_from_image(image: Union[ImageLike, List[ImageLike]], *, debug: bool = False, storage: Optional[str] = None) -> Dict[str, Any]:
+    """Call /orientation/ with one or many cv2/PIL images."""
+    if isinstance(image, (list, tuple)):
+        return post_many("orientation", list(image), debug=debug, storage=storage)
     return _post("orientation", _file_field_from_image(image), debug=debug, storage=storage)
 
 
@@ -194,13 +209,17 @@ def orientation_from_image(image: ImageLike, *, debug: bool = False, storage: Op
 # Public API: Text Detection
 # ------------------------------------
 
-def detect_from_path(path: str, *, debug: bool = False, storage: Optional[str] = None) -> Dict[str, Any]:
-    """Call /detect/ with an image path."""
+def detect_from_path(path: Union[str, List[str]], *, debug: bool = False, storage: Optional[str] = None) -> Dict[str, Any]:
+    """Call /detect/ with one or many image paths."""
+    if isinstance(path, (list, tuple)):
+        return post_many("detect", list(path), debug=debug, storage=storage)
     return _post("detect", _file_field_from_path(path), debug=debug, storage=storage)
 
 
-def detect_from_image(image: ImageLike, *, debug: bool = False, storage: Optional[str] = None) -> Dict[str, Any]:
-    """Call /detect/ with a cv2/PIL image."""
+def detect_from_image(image: Union[ImageLike, List[ImageLike]], *, debug: bool = False, storage: Optional[str] = None) -> Dict[str, Any]:
+    """Call /detect/ with one or many cv2/PIL images."""
+    if isinstance(image, (list, tuple)):
+        return post_many("detect", list(image), debug=debug, storage=storage)
     return _post("detect", _file_field_from_image(image), debug=debug, storage=storage)
 
 
@@ -208,13 +227,17 @@ def detect_from_image(image: ImageLike, *, debug: bool = False, storage: Optiona
 # Public API: Text Recognition
 # ------------------------------------
 
-def recognize_from_path(path: str, *, debug: bool = False, storage: Optional[str] = None) -> Dict[str, Any]:
-    """Call /recognize/ with an image path."""
+def recognize_from_path(path: Union[str, List[str]], *, debug: bool = False, storage: Optional[str] = None) -> Dict[str, Any]:
+    """Call /recognize/ with one or many image paths."""
+    if isinstance(path, (list, tuple)):
+        return post_many("recognize", list(path), debug=debug, storage=storage)
     return _post("recognize", _file_field_from_path(path), debug=debug, storage=storage)
 
 
-def recognize_from_image(image: ImageLike, *, debug: bool = False, storage: Optional[str] = None) -> Dict[str, Any]:
-    """Call /recognize/ with a cv2/PIL image."""
+def recognize_from_image(image: Union[ImageLike, List[ImageLike]], *, debug: bool = False, storage: Optional[str] = None) -> Dict[str, Any]:
+    """Call /recognize/ with one or many cv2/PIL images."""
+    if isinstance(image, (list, tuple)):
+        return post_many("recognize", list(image), debug=debug, storage=storage)
     return _post("recognize", _file_field_from_image(image), debug=debug, storage=storage)
 
 
@@ -222,20 +245,24 @@ def recognize_from_image(image: ImageLike, *, debug: bool = False, storage: Opti
 # Public API: OCR (detect + recognize)
 # ------------------------------------
 
-def ocr_from_path(path: str, *, debug: bool = False, storage: Optional[str] = None) -> Dict[str, Any]:
-    """Call /ocr/ with an image path."""
+def ocr_from_path(path: Union[str, List[str]], *, debug: bool = False, storage: Optional[str] = None) -> Dict[str, Any]:
+    """Call /ocr/ with one or many image paths."""
+    if isinstance(path, (list, tuple)):
+        return post_many("ocr", list(path), debug=debug, storage=storage)
     return _post("ocr", _file_field_from_path(path), debug=debug, storage=storage)
 
 
-def ocr_from_image(image: ImageLike, *, debug: bool = False, storage: Optional[str] = None) -> Dict[str, Any]:
-    """Call /ocr/ with a cv2/PIL image."""
+def ocr_from_image(image: Union[ImageLike, List[ImageLike]], *, debug: bool = False, storage: Optional[str] = None) -> Dict[str, Any]:
+    """Call /ocr/ with one or many cv2/PIL images."""
+    if isinstance(image, (list, tuple)):
+        return post_many("ocr", list(image), debug=debug, storage=storage)
     return _post("ocr", _file_field_from_image(image), debug=debug, storage=storage)
 
 
 # ------------------------------------
 # Public API: Table Detection (requires table_of)
 # ------------------------------------
-_VALID_TABLE_OF = {"patient", "patient_drug", "doctor", "drug", "generic_equivalent"}
+_VALID_TABLE_OF = {'table','row','column','cell','patient','patient_drug','doctor','drug','generic_equivalent'}
 
 
 def tables_from_path(path: str, *, table_of: str, debug: bool = False, storage: Optional[str] = None) -> Dict[str, Any]:
