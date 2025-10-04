@@ -159,8 +159,8 @@ def action_collect(opts: CollectOpts) -> Any:
     # NOTE: As requested, no 'unsecured' flag is accepted from CLI.
     # We do not pass any unsecured option here (defaults to secured).
     collector = CollectInboundData(
-        inbound_storage=str(inbound),
-        work_storage=str(work),
+        inbound_storage_folder=str(inbound),
+        work_storage_folder=str(work),
         work_id=opts.work_id,
         delete_inbound=opts.delete_inbound,
         inbound_count=opts.inbound_count,

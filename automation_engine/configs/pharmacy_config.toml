@@ -10,3 +10,13 @@ keep_updating_drugs = false
 form_length_in_drug_search = ["full", "short"]
 check_sig_change_needed = false
 default_retry = 10
+
+[load_inbound]
+recent_first = false
+
+[wait_for]
+load_patient_profile = 1
+finalize_rx = 2
+save_rx = 2
+before_adjudication = 3
+default = 1

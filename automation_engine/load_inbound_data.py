@@ -9,6 +9,7 @@ import string
 import random
 import requests
 import tempfile
+import tomllib
 import traceback
 
 from datetime import datetime
@@ -31,12 +32,20 @@ _KROLL_TITLE_RE = re.compile(r'^\d+-.*')
 
 
 class CollectInboundData:
-    def __init__(self, inbound_storage_folder: str, work_storage_folder: str, work_id: str, unsecured: bool,
-                 delete_inbound: bool, inbound_count: int | None, pharmacy_id: str = "23JNKH2"):
+    def __init__(self, inbound_storage_folder: str, work_storage_folder: str, work_id: str,
+                 delete_inbound: bool, inbound_count: int | None, config_path: str):
         os.makedirs(inbound_storage_folder, exist_ok=True)
         os.makedirs(work_storage_folder, exist_ok=True)
         logs_file = os.path.join(inbound_storage_folder, "logs.log")
 
+        config_path = Path(config_path)
+        if not config_path.exists():
+            raise FileNotFoundError(f"Config file not found: {config_path}")
+
+        with config_path.open("rb") as f:
+            config_data = tomllib.load(f)
+
+        self.pharmacy_id = config_data["pharmacy"]["pharmacy_id"]
         self.logging = Logger(logs_file)
         self.logging.info(f"Inbound Storage: {inbound_storage_folder}")
         self.logging.info(f"Work Storage: {work_storage_folder}")
@@ -53,11 +62,12 @@ class CollectInboundData:
         self.kr_x, self.kr_y = 0, 0
         self.kr_w, self.kr_h = self.ui_action.screen_size
 
-        self.default_retry = 10
-        self.unsecured = unsecured
+        self.default_retry = config_data["upload_prescription"]["default_retry"]
+        self.unsecured = config_data["pharmacy"]["data_encrypted"]
+        self.recent_first = config_data["load_inbound"]["recent_first"]
+
         self.delete_inbound = delete_inbound
         self.inbound_count = inbound_count
-        self.pharmacy_id = pharmacy_id
         self.session = prescription_extraction.build_session()
 
     # -------------------- Small helpers --------------------
@@ -213,7 +223,13 @@ class CollectInboundData:
                 self.logging.info(f"Inbound Documents Coordinates: {coordinate}")
                 screenshot = self.ui_action.screenshot()
                 red_or_green, expanded_box = self._detect_green_or_red(screenshot, coordinate)
-                if red_or_green == "red":
+
+                if self.recent_first:
+                    change_order = True if red_or_green == "red" else False
+                else:
+                    change_order = True if red_or_green == "green" else False
+
+                if change_order:
                     min_x, min_y, max_x, max_y = map(int, expanded_box)
                     cx = min_x + ((max_x - min_x) >> 1)
                     cy = min_y + ((max_y - min_y) >> 1)
@@ -554,7 +570,7 @@ class CollectInboundData:
         log_function = getattr(self.logging, return_type, None)
         log_function(message)
         # getattr(self.logging, return_type, self.logging.info)(message)
-        self.logging.save_log()
+        self.logging.save_log(self.pharmacy_id)
 
         self.ui_action.sleep(2)
         if alt_key:
@@ -626,6 +642,7 @@ class CollectInboundData:
             )
 
             payload = resp.get("extracted", {}) or {}
+            payload["PrescriptionId"] = resp.get("prescription_id", "")
             return payload
         except Exception as e:
             self.logging.error(f"[Extraction] Failed for {file_path}: {e}")

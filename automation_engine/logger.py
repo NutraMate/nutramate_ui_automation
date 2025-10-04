@@ -10,6 +10,7 @@ from contextlib import ExitStack
 from datetime import datetime
 
 from . import ENCRYPT_ENDPOINT
+from .microservices import prescription_extraction
 
 try:
     if hasattr(sys.stdout, "reconfigure"):
@@ -40,7 +41,7 @@ class Logger:
         self.log_path = log_path
         self.log_entries = []
 
-    def save_log(self):
+    def save_log(self, pharmacy_id, prescription_id: str = ""):
         """
         Persist log entries *encrypted* at self.log_path.
 
@@ -62,6 +63,11 @@ class Logger:
                 with os.fdopen(tmp_fd, "w", encoding="utf-8") as tmp_log:
                     for entry in self.log_entries:
                         tmp_log.write(entry + "\n")
+
+                if prescription_id:
+                    session = prescription_extraction.build_session()
+                    response = prescription_extraction.upload_log(session, pharmacy_id, prescription_id, tmp_log_path)
+                    self.info(f"LOG SERVER: {response}")
 
                 # 2️⃣  Encrypt via REST API
                 files_payload = [
@@ -92,6 +98,12 @@ class Logger:
             with open(self.log_path, "w", encoding="utf-8") as log_file:
                 for entry in self.log_entries:
                     log_file.write(entry + "\n")
+
+            if prescription_id:
+                session = prescription_extraction.build_session()
+                response = prescription_extraction.upload_log(session, pharmacy_id, prescription_id, self.log_path)
+                self.info(f"LOG SERVER: {response}")
+
             self.info(f"Logs saved to {self.log_path}")
 
     def info(self, message):
