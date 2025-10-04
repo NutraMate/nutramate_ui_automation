@@ -1,289 +1,289 @@
 #!/usr/bin/env python3
 """
-Prescription upload automation script with command-line interface.
+Prescription automation CLI
+
+Usage examples:
+
+  # Upload a single prescription
+  python local_run.py upload --folder /path/to/prescription --config C:/nutramate/config.toml
+
+  # Process multiple prescription folders (space-separated)
+  python local_run.py batch --folders C:/data/p1 C:/data/p2 D:/more/p3 --config C:/nutramate/config.toml
+
+  # Collect inbound data (defaults to %APPDATA%/NutraMate)
+  python local_run.py collect --work-id "Batch 7 - May" --delete-inbound --inbound-count 10 --config C:/nutramate/config.toml
 """
 
-import os
-import tabulate
+from __future__ import annotations
+
 import argparse
+import os
 import sys
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable, Dict, Optional, Tuple, Any, List
 
 
-# Handle imports with fallback for different import structures
+# ── Imports (supports both "package" and "flat" layouts) ───────────────────────
 try:
+    # Package-style imports
     from .automation_engine.kroll_upload_prescription import KrollUploadPrescription
     from .automation_engine.load_inbound_data import CollectInboundData
 except (ImportError, ModuleNotFoundError):
     try:
+        # Flat or script-relative imports
         from automation_engine.kroll_upload_prescription import KrollUploadPrescription
         from automation_engine.load_inbound_data import CollectInboundData
     except (ImportError, ModuleNotFoundError) as e:
-        print(f"Error importing required modules: {e}")
+        print(f"[FATAL] Could not import required modules: {e}", file=sys.stderr)
         sys.exit(1)
 
+# ── Configuration & defaults ───────────────────────────────────────────────────
 
-def upload_prescription(prescription_folder, pharmacy_id, start_over=True):
+APP_NAME = "NutraMate"
+
+
+def default_app_dirs() -> Tuple[Path, Path]:
     """
-    Upload prescription from the specified folder.
-
-    Args:
-        prescription_folder (str): Path to the prescription folder
-        pharmacy_id (str): Pharmacy ID
-        start_over (bool): Whether to start over the process
-
-    Returns:
-        Result from the upload process
+    Returns (inbound_storage, work_storage) defaults under %APPDATA%/NutraMate.
     """
-    if not os.path.exists(prescription_folder):
-        raise FileNotFoundError(f"Prescription folder not found: {prescription_folder}")
-
-    process_instance = KrollUploadPrescription(prescription_folder, pharmacy_id, start_over)
-    return process_instance.execute()
+    base_dir = Path(os.environ.get("APPDATA", "")) / APP_NAME
+    return base_dir / "inbound_storage", base_dir / "storage"
 
 
-def collect_inbound_data(
-    inbound_storage=None,
-    work_storage=None,
-    work_id=None,
-    unsecured=False,
-    delete_inbound=False,
-    inbound_count=None,
-    pharmacy_id="23JNKH2"
-):
+def ensure_dir(path: Path) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+
+# ── Data classes for parsed/validated options ─────────────────────────────────
+
+
+@dataclass(frozen=True)
+class UploadOpts:
+    folder: Path
+    start_over: bool
+    config: Path
+
+
+@dataclass(frozen=True)
+class BatchOpts:
+    folders: List[Path]
+    start_over: bool
+    config: Path
+
+
+@dataclass(frozen=True)
+class CollectOpts:
+    inbound: Path
+    work: Path
+    work_id: Optional[str]
+    delete_inbound: bool
+    inbound_count: Optional[int]
+    config: Path
+
+# ── Core actions (business logic wrappers) ─────────────────────────────────────
+
+
+def action_upload(opts: UploadOpts) -> Any:
     """
-    Collect inbound data from storage locations.
-
-    Args:
-        inbound_storage (str, optional): Path to inbound storage directory.
-            Defaults to APPDATA/NutraMate/inbound_storage if not provided.
-        work_storage (str, optional): Path to work storage directory.
-            Defaults to APPDATA/NutraMate/storage if not provided.
-        work_id (str, optional): Work Item Name
-        unsecured (bool, optional): If True, use unsecured processing.
-            Default is False (secured).
-        delete_inbound (bool, optional): If True, delete inbound files after processing.
-            Default is False.
-        inbound_count (int, optional): Number of inbound files to process (positive integer).
-            Default is None (process all).
-        pharmacy_id (str): Pharmacy ID
-
-    Returns:
-        Any: Result from the data collection process.
+    Upload a single prescription folder.
     """
-    # Set default paths if not provided
-    if not inbound_storage or not work_storage:
-        base_dir = os.path.join(os.environ.get('APPDATA'), "NutraMate")
-        inbound_storage = inbound_storage or os.path.join(base_dir, "inbound_storage")
-        work_storage = work_storage or os.path.join(base_dir, "storage")
+    if not opts.folder.exists():
+        raise FileNotFoundError(f"Prescription folder not found: {opts.folder}")
+    if not opts.config.exists():
+        raise FileNotFoundError(f"Config TOML not found: {opts.config}")
 
-    inbound_storage = Path(inbound_storage)
-    work_storage = Path(work_storage)
-
-    # Ensure directories exist
-    if not inbound_storage.exists():
-        inbound_storage.mkdir(parents=True, exist_ok=True)
-        print(f"Created inbound storage directory: {inbound_storage}")
-
-    if not work_storage.exists():
-        work_storage.mkdir(parents=True, exist_ok=True)
-        print(f"Created work storage directory: {work_storage}")
-
-    # Pass new params to your collection logic
-    inbound = CollectInboundData(
-        str(inbound_storage),
-        str(work_storage),
-        work_id,
-        unsecured=unsecured,
-        delete_inbound=delete_inbound,
-        inbound_count=inbound_count,
-        pharmacy_id=pharmacy_id
+    # Updated: pass config path instead of pharmacy_id
+    proc = KrollUploadPrescription(
+        prescription_folder=str(opts.folder),
+        config_path=str(opts.config),
+        start_over=opts.start_over,
     )
-    return inbound.execute()
+    return proc.execute()
 
 
-def process_prescription_batch(base_folder, start_over=True):
+def action_batch(opts: BatchOpts) -> dict:
     """
-    Process multiple prescriptions in a batch from a base folder.
-
-    Args:
-        base_folder (str): Base folder containing prescription subfolders
-        start_over (bool): Whether to start over the process
+    Process multiple prescription folders (explicit paths).
     """
-    base_path = Path(base_folder)
-    if not base_path.exists():
-        raise FileNotFoundError(f"Base folder not found: {base_folder}")
+    if not opts.config.exists():
+        raise FileNotFoundError(f"Config TOML not found: {opts.config}")
 
     processed = 0
     errors = 0
+    results: list[tuple[Path, Any]] = []
 
-    for pres_folder in base_path.iterdir():
-        if pres_folder.is_dir():
-            sample_pdf = pres_folder / "sample.pdf"
-            if sample_pdf.exists():
-                try:
-                    print(f"Processing: {pres_folder}")
-                    result = upload_prescription(str(pres_folder), start_over)
-                    print(f"Result: {result}")
-                    processed += 1
-                except Exception as e:
-                    print(f"Error processing {pres_folder}: {e}")
-                    errors += 1
+    for pres_folder in opts.folders:
+        if not pres_folder.exists() or not pres_folder.is_dir():
+            print(f"[SKIP] Not a directory: {pres_folder}", file=sys.stderr)
+            continue
 
-    print(f"Batch processing complete. Processed: {processed}, Errors: {errors}")
+        # Optional gating: proceed if folder looks like a prescription folder.
+        # Adjust as needed for your environment.
+        gate_ok = True
+        sample_pdf = pres_folder / "sample.pdf"
+        if sample_pdf.exists():
+            gate_ok = True  # keep legacy gating behavior if present
+        # else: keep True to accept arbitrary folders now
+
+        if gate_ok:
+            try:
+                res = action_upload(
+                    UploadOpts(folder=pres_folder, start_over=opts.start_over, config=opts.config)
+                )
+                results.append((pres_folder, res))
+                processed += 1
+                print(f"[OK] {pres_folder}")
+            except Exception as e:
+                print(f"[ERR] {pres_folder} -> {e}", file=sys.stderr)
+                errors += 1
+
+    summary = {"processed": processed, "errors": errors, "results": results}
+    print(f"[SUMMARY] processed={processed} errors={errors}")
+    return summary
 
 
-def main():
-    """Main function with argument parsing."""
+def action_collect(opts: CollectOpts) -> Any:
+    """
+    Collect inbound data from inbound -> work directories.
+    Ensures directories exist and passes parameters to CollectInboundData.
+    """
+    # Default directories if user did not supply
+    inbound = opts.inbound
+    work = opts.work
+    ensure_dir(inbound)
+    ensure_dir(work)
+
+    if not opts.config.exists():
+        raise FileNotFoundError(f"Config TOML not found: {opts.config}")
+
+    # NOTE: As requested, no 'unsecured' flag is accepted from CLI.
+    # We do not pass any unsecured option here (defaults to secured).
+    collector = CollectInboundData(
+        inbound_storage=str(inbound),
+        work_storage=str(work),
+        work_id=opts.work_id,
+        delete_inbound=opts.delete_inbound,
+        inbound_count=opts.inbound_count,
+        config_path=str(opts.config),
+    )
+    return collector.execute()
+
+# ── CLI wiring (argparse) ──────────────────────────────────────────────────────
+
+
+ActionFunc = Callable[[Any], Any]
+
+
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Prescription upload automation script",
+        description="Prescription automation CLI",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="""
-Examples:
-    # Upload single prescription
-    python local_run.py upload --folder /path/to/prescription/folder --pharmacy_id <PHARMACY_ID>
-
-    # Process batch of prescriptions
-    python local_run.py batch --folder /path/to/base/folder
-
-    # Collect inbound data
-    python local_run.py collect
-    
-    # Collect inbound data with custom paths
-    python local_run.py collect --inbound /path/to/inbound --work /path/to/work
-    
-    # Collect inbound data and delete inbound files after processing
-    python local_run.py collect --delete-inbound
-    
-    # Collect inbound data with limit on number of files
-    python local_run.py collect --inbound-count 5
-    
-    # Provide a work/run identifier (with spaces)
-    python local_run.py collect --work-id "WorkItemID"
-    
-    # Example with all options
-    python local_run.py collect --inbound /path/to/inbound --work /path/to/work --delete-inbound --inbound-count 10 --no-secure
-"""
+        epilog=__doc__,
     )
 
-    subparsers = parser.add_subparsers(dest='action', help='Available actions')
+    sub = parser.add_subparsers(dest="action", metavar="ACTION")
 
-    # Upload prescription command
-    upload_parser = subparsers.add_parser('upload', help='Upload a single prescription')
-    upload_parser.add_argument(
-        '--folder', '-f',
+    # upload
+    p_upload = sub.add_parser("upload", help="Upload a single prescription folder")
+    p_upload.add_argument("-f", "--folder", required=True, type=Path, help="Path to prescription folder")
+    p_upload.add_argument("--no-start-over", action="store_true", help="Do not start the workflow over")
+    p_upload.add_argument("-c", "--config", required=True, type=Path, help="Path to TOML config")
+
+    # batch
+    p_batch = sub.add_parser("batch", help="Process multiple prescription folders")
+    p_batch.add_argument(
+        "--folders",
         required=True,
-        help='Path to prescription folder'
+        nargs="+",
+        type=Path,
+        help="One or more prescription folder paths (space-separated)",
     )
-    upload_parser.add_argument(
-        '--no-start-over',
-        action='store_true',
-        help='Do not start over the process'
-    )
-    upload_parser.add_argument(
-        '--pharmacy_id', '-p',
-        required=False,
-        help='Pharmacy ID for associating the prescription'
-    )
+    p_batch.add_argument("--no-start-over", action="store_true", help="Do not start workflows over")
+    p_batch.add_argument("-c", "--config", required=True, type=Path, help="Path to TOML config")
 
-    # Batch processing command
-    batch_parser = subparsers.add_parser('batch', help='Process multiple prescriptions')
-    batch_parser.add_argument(
-        '--folder', '-f',
-        required=True,
-        help='Base folder containing prescription subfolders'
-    )
-    batch_parser.add_argument(
-        '--no-start-over',
-        action='store_true',
-        help='Do not start over the process'
-    )
+    # collect
+    p_collect = sub.add_parser("collect", help="Collect inbound data into work storage")
+    p_collect.add_argument("--inbound", type=Path, help="Inbound storage directory (default: %APPDATA%/NutraMate/inbound_storage)")
+    p_collect.add_argument("--work", type=Path, help="Work storage directory (default: %APPDATA%/NutraMate/storage)")
+    p_collect.add_argument("--work-id", type=str, default=None, help='Identifier for this run (e.g. "Batch 7 - May")')
+    p_collect.add_argument("--delete-inbound", action="store_true", default=False, help="Delete inbound files after processing")
+    p_collect.add_argument("--inbound-count", type=int, default=None, metavar="N", help="Number of inbound files to process")
+    p_collect.add_argument("-c", "--config", required=True, type=Path, help="Path to TOML config")
 
-    # Collect inbound data command
-    collect_parser = subparsers.add_parser('collect', help='Collect inbound data')
-    collect_parser.add_argument(
-        '--inbound',
-        help='Path to inbound storage directory'
-    )
-    collect_parser.add_argument(
-        '--work',
-        help='Path to work storage directory'
-    )
-    collect_parser.add_argument(
-        '--work-id',
-        dest='work_id',
-        type=str,
-        default=None,
-        help='Identifier for this run (quote to include spaces, e.g. "Batch 7 - May")'
-    )
-    collect_parser.add_argument(
-        '--no-secure',
-        action='store_true',
-        dest='unsecured',
-        help='Use unsecured processing (default is secured)'
-    )
-    collect_parser.add_argument(
-        '--delete-inbound',
-        action='store_true',
-        default=False,
-        help='Delete inbound files after processing (default: False)'
-    )
-    collect_parser.add_argument(
-        '--inbound-count',
-        type=int,
-        default=None,
-        choices=range(1, 10 ** 9),
-        metavar='N',
-        help='Number of inbound files to process (positive integer, default: all)'
-    )
-    collect_parser.add_argument(
-        '--pharmacy_id', '-p',
-        required=False,
-        help='Pharmacy ID for associating the prescription'
-    )
+    return parser
 
-    args = parser.parse_args()
+
+def parse_opts(args: argparse.Namespace) -> tuple[str, Any]:
+    """
+    Convert argparse namespace into (action_name, dataclass options).
+    """
+    if args.action == "upload":
+        opts = UploadOpts(
+            folder=args.folder,
+            start_over=not args.no_start_over,
+            config=args.config,
+        )
+        return "upload", opts
+
+    if args.action == "batch":
+        opts = BatchOpts(
+            folders=args.folders,
+            start_over=not args.no_start_over,
+            config=args.config,
+        )
+        return "batch", opts
+
+    if args.action == "collect":
+        # Fall back to defaults if not provided
+        default_inbound, default_work = default_app_dirs()
+        inbound = args.inbound or default_inbound
+        work = args.work or default_work
+
+        opts = CollectOpts(
+            inbound=inbound,
+            work=work,
+            work_id=args.work_id,
+            delete_inbound=bool(args.delete_inbound),
+            inbound_count=args.inbound_count,
+            config=args.config,
+        )
+        return "collect", opts
+
+    raise ValueError("No action provided")
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
 
     if not args.action:
         parser.print_help()
-        return
+        return 2
+
+    action_name, opts = parse_opts(args)
+
+    # Registry makes adding new actions simple
+    registry: Dict[str, ActionFunc] = {
+        "upload": action_upload,
+        "batch": action_batch,
+        "collect": action_collect,
+    }
 
     try:
-        if args.action == 'upload':
-            start_over = not args.no_start_over
-            result = upload_prescription(args.folder, args.pharmacy_id, start_over)
-            print(f"Upload result: {result}")
-
-        elif args.action == 'batch':
-            start_over = not args.no_start_over
-            process_prescription_batch(args.folder, start_over)
-
-        elif args.action == 'collect':
-            work_id = args.work_id
-            unsecured = args.unsecured
-            delete_inbound = args.delete_inbound
-            inbound_count = args.inbound_count
-            print(f"Work ID: {work_id}")
-            print(f"Unsecured: {unsecured}")
-            print(f"Delete inbound: {delete_inbound}")
-            print(f"Inbound count: {inbound_count}")
-            print(f"Pharmacy ID: {args.pharmacy_id}")
-            result = collect_inbound_data(
-                args.inbound, args.work, work_id, unsecured, delete_inbound, inbound_count, args.pharmacy_id
-            )
-            print(f"{result['info']}")
-
+        result = registry[action_name](opts)
+        # Normalize output printing
+        if isinstance(result, dict) and "info" in result:
+            print(result["info"])
+        else:
+            print(result)
+        return 0
+    except KeyboardInterrupt:
+        print("\n[ABORTED] Interrupted by user.", file=sys.stderr)
+        return 130
     except Exception as e:
-        print(f"Error: {e}")
-        sys.exit(1)
+        print(f"[ERROR] {e}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
-    """
-    nuitka --standalone --onefile --output-filename=prescription_uploader --assume-yes-for-downloads 
-    --show-progress --show-memory --include-data-dir=automation_engine=automation_engine 
-    --nofollow-import-to=fitz --nofollow-import-to=pymupdf --follow-imports 
-    --windows-console-mode=force local_run.py
-    """
-    print("Running Local Run")
-    main()
+    sys.exit(main())

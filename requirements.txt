@@ -7,3 +7,4 @@ pyautogui
 PyYAML
 pywin32
 tabulate
+tomli-w

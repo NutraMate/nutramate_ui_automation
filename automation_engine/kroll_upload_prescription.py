@@ -13,11 +13,12 @@ import tempfile
 import requests
 import traceback
 import pyperclip
-import Levenshtein
+import tomllib
 
 import numpy as np
 import pandas as pd
 
+from pathlib import Path
 from datetime import datetime
 from contextlib import ExitStack
 from rapidfuzz import process, fuzz
@@ -51,23 +52,33 @@ def _default_preprocess(x: str) -> str:
 
 class KrollUploadPrescription:
 
-    def __init__(self, prescription_folder: str, pharmacy_id: str, start_over: bool = True):
+    def __init__(self, prescription_folder: str, config_path: str, start_over: bool = True):
+        config_path = Path(config_path)
+        if not config_path.exists():
+            raise FileNotFoundError(f"Config file not found: {config_path}")
 
+        with config_path.open("rb") as f:
+            config_data = tomllib.load(f)
+
+        self.pharmacy_id = config_data["pharmacy"]["pharmacy_id"]
         prescription_logs_file = os.path.join(prescription_folder, "logs.log")
         prescription_flow_file = os.path.join(prescription_folder, "automation_flow_config.yml")
         prescription_data_file = os.path.join(prescription_folder, "prescription.json")
         self.prescription_path = os.path.join(prescription_folder, "sample.pdf")
 
         self.logging = Logger(prescription_logs_file)
+        self.logging.info(f"Pharmacy ID: {self.pharmacy_id}")
         self.logging.info(f"Prescription Folder: {prescription_folder}")
         self.logging.info(f"Logs File: {prescription_logs_file}")
         self.logging.info(f"Start Over: {start_over}")
-        self.pharmacy_id = pharmacy_id
+
         self.start_over = start_over
-        self.copy_over_without_strength = True
-        self.keep_updating_drugs = False
-        self.form_length_in_drug_search = "full"   # short
-        self.check_sig_change_needed = True
+        self.copy_over_without_strength = config_data["upload_prescription"]["copy_over_without_strength"]
+        self.keep_updating_drugs = config_data["upload_prescription"]["keep_updating_drugs"]
+        # 0 -> full, 1 -> short
+        self.form_length_in_drug_search = config_data["upload_prescription"]["form_length_in_drug_search"][0]
+        self.check_sig_change_needed = config_data["upload_prescription"]["check_sig_change_needed"]
+        self.default_retry = config_data["upload_prescription"]["default_retry"]
 
         self.flow_config_path = prescription_flow_file
         self.automation_flow = self._load_flow_from_config(start_over)
@@ -76,18 +87,24 @@ class KrollUploadPrescription:
         self.pr_data = self._collect_prescription_data(prescription_data_file)
         self.logging.info(f"Prescription data path: {prescription_data_file}")
 
+        self.patient_info = {
+            "in_nursing_home": False,
+            "age": 20
+        }
+
         self.ui_action = UIAction(self.logging)
+        kr_w, kr_h = self.ui_action.screen_size
 
-        self.kr_x, self.kr_y = 0, 0
-        self.kr_w, self.kr_h = self.ui_action.screen_size
+        self.element_pos = {
+            "kroll_window": [0, 0, kr_w, kr_h],  # x, y, w, h,
+            "disp_qty": [],
+            "adjudication": []
+        }
 
-        self.patient_nursing = False
-        self.patient_age = 20
-
-        self.qty_pos = []
-        self.default_retry = 10
         self.rx_comment = "Rx filled by AI;"
         self.response_message: str | Exception = ""
+
+        exit()
 
     def execute(self) -> dict:
         try:
@@ -2405,7 +2422,7 @@ class KrollUploadPrescription:
         word2 = re.sub(r"\s+", " ", str(word2).lower().strip())
 
         if method == "full":
-            similarity_score = Levenshtein.ratio(word1, word2)
+            similarity_score = fuzz.ratio(word1, word2)
         else:
             similarity_score = fuzz.partial_ratio(word1, word2) / 100
             similarity_score *= 0.95

@@ -1,100 +1,172 @@
 #!/usr/bin/env python3
 """
-Run prescription_uploader.exe as a child process, echo its live output,
-and wait until it completes.
+Run the NutraMate prescription EXE as a child process, echo live output,
+and collect all lines. Works with actions: upload | batch | collect.
 
-Adjust the three VARIABLES in the __main__ section as needed:
-    EXE_PATH     – full path or name of the uploader executable
-    FOLDER_PATH  – folder/file argument you want to upload
-    WORKING_DIR  – where the child process should be started (optional)
+- EXE-only (no Python script detection)
+- Requires --config TOML for every action
+- upload:  --folder <path>
+- batch:   --folders <path1> <path2> ...
+- collect: (--inbound|--work|--work-id|--inbound-count|--delete-inbound) as needed
 """
+
+from __future__ import annotations
+
 import os
 import subprocess
 from pathlib import Path
-from typing import List, Tuple
+from typing import List, Optional, Sequence, Tuple, Union
 
-# Set environment variable for local run
-os.environ["LOCAL_RUN"] = "1"
+# Environment knobs
+os.environ.setdefault("LOCAL_RUN", "1")
 
-PHARMACY_D_ID = "95ONYM7"
-PHARMACY_T_ID = "31JWTY0"
+Pathish = Union[str, Path]
 
-def run_uploader(exe_path: str | Path,
-                 folder_path: str | Path,
-                 working_dir: str | Path | None = None,
-                 *,
-                 encoding: str = "utf-8",
-                 timeout: float | None = None
-                 ) -> Tuple[int, List[str]]:
+def _kv(flag: str, value: Optional[str | int | bool]) -> list[str]:
+    """Normalize flag/value into CLI tokens."""
+    if value is None:
+        return []
+    if isinstance(value, bool):
+        return [flag] if value else []
+    return [flag, str(value)]
+
+def build_exe_cmd(
+    exe_path: Pathish,
+    action: str,
+    *,
+    config: Pathish,
+    # upload
+    upload_folder: Optional[Pathish] = None,
+    start_over: Optional[bool] = None,  # False -> add --no-start-over
+    # batch
+    batch_folders: Optional[Sequence[Pathish]] = None,
+    # collect
+    inbound: Optional[Pathish] = None,
+    work: Optional[Pathish] = None,
+    work_id: Optional[str] = None,
+    delete_inbound: Optional[bool] = None,
+    inbound_count: Optional[int] = None,
+    # passthrough
+    extra_args: Optional[Sequence[str]] = None,
+) -> list[str]:
+    exe = str(exe_path)
+
+    if not config:
+        raise ValueError("--config TOML path is required")
+
+    cmd: list[str] = [exe, action]
+
+    if action == "upload":
+        if not upload_folder:
+            raise ValueError("upload requires upload_folder")
+        cmd += ["--folder", str(upload_folder)]
+        if start_over is False:
+            cmd.append("--no-start-over")
+        cmd += ["--config", str(config)]
+
+    elif action == "batch":
+        if not batch_folders or len(batch_folders) == 0:
+            raise ValueError("batch requires one or more batch_folders")
+        cmd += ["--folders", *[str(p) for p in batch_folders]]
+        if start_over is False:
+            cmd.append("--no-start-over")
+        cmd += ["--config", str(config)]
+
+    elif action == "collect":
+        cmd += _kv("--inbound", str(inbound) if inbound else None)
+        cmd += _kv("--work", str(work) if work else None)
+        cmd += _kv("--work-id", work_id)
+        cmd += _kv("--inbound-count", inbound_count)
+        if delete_inbound:
+            cmd.append("--delete-inbound")
+        cmd += ["--config", str(config)]
+
+    else:
+        # Future actions: still enforce config passthrough.
+        cmd += ["--config", str(config)]
+        if extra_args:
+            cmd += list(extra_args)
+
+    if extra_args and action in {"upload", "batch", "collect"}:
+        cmd += list(extra_args)
+
+    return cmd
+
+def run_uploader(
+    cmd: Sequence[str],
+    *,
+    working_dir: Optional[Pathish] = None,
+    encoding: str = "utf-8",
+    timeout: Optional[float] = None,
+) -> Tuple[int, List[str]]:
     """
-    Launch `exe_path upload --folder folder_path`, stream its combined
-    stdout+stderr to the parent’s console, and return (exit_code, output_lines).
-
-    Parameters
-    ----------
-    exe_path : str | Path
-        Executable to run (e.g. 'prescription_uploader.exe').
-    folder_path : str | Path
-        Path supplied to the --folder option.
-    working_dir : str | Path | None
-        Directory to use as the child’s CWD, or None to inherit.
-    encoding : str
-        Text encoding used to decode the process output.
-    timeout : float | None
-        Seconds to wait before raising `subprocess.TimeoutExpired`.
+    Run the EXE command, stream stdout+stderr live, and return (exit_code, lines).
     """
-    cmd = [
-        str(exe_path), "upload"
-        , "--folder", str(folder_path)
-        , "--pharmacy_id", PHARMACY_T_ID
-        , "--no-start-over"
-    ]
-    cmd = [
-        str(exe_path), "collect"
-        # , "--work-id", "WorkItem_2025-08-14_22-56"
-        , "--pharmacy_id", PHARMACY_T_ID
-        # , "--inbound-count", "2"
-        # , "--inbound", str(r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\inbound")
-        # , "--work", str(r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage")
-    ]
-
     print(f"\n▶ Running: {' '.join(cmd)}\n")
 
     proc = subprocess.Popen(
         cmd,
-        cwd=working_dir,
+        cwd=str(working_dir) if working_dir else None,
         stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,   # merge stderr into stdout
+        stderr=subprocess.STDOUT,
         text=True,
         encoding=encoding,
-        bufsize=1                  # line-buffered
+        errors="replace",
+        bufsize=1,           # line-buffered
+        shell=False,
     )
 
     output: List[str] = []
     try:
-        # Stream each line live
+        assert proc.stdout is not None
         for line in proc.stdout:
-            print(line, end="")     # echo to console
+            print(line, end="")      # echo live
             output.append(line.rstrip("\n"))
         proc.wait(timeout=timeout)
     finally:
-        # Make absolutely sure the pipe is closed
         if proc.stdout:
             proc.stdout.close()
 
     return proc.returncode, output
 
 
+# ───────── Example usage ─────────
 if __name__ == "__main__":
-    # ──── USER-SUPPLIED SETTINGS ───────────────────────────────────────────
-    EXE_PATH = r"agent.exe"
-    FOLDER_PATH = (r"C:\Users\kroll.KFP\AppData\Roaming\NedAI\NutramateUIAgent\storage\Scanned_20250515170053"
-                   r"\scanned_d4f49.jpg")
-    WORKING_DIR = None  # e.g. r"C:\Program Files\NedAI" or leave as None
-    # ────────────────────────────────────────────────────────────────────────
+    EXE_PATH = r"agent.exe"         # your compiled EXE
+    WORKING_DIR = None              # or a folder path
+    CONFIG_TOML = r"C:\nutramate\config.toml"
 
-    exit_code, log_lines = run_uploader(EXE_PATH, FOLDER_PATH, WORKING_DIR)
+    # ---- Choose one action block ----
+
+    # 1) Upload a single prescription folder
+    ACTION = "upload"
+    UPLOAD_FOLDER = r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\Sept 09\case1"
+    cmd = build_exe_cmd(
+        EXE_PATH, ACTION,
+        config=CONFIG_TOML,
+        upload_folder=UPLOAD_FOLDER,
+        start_over=True,   # False -> adds --no-start-over
+    )
+
+    # 2) Batch over multiple folders
+    # ACTION = "batch"
+    # FOLDERS = [
+    #     r"C:\data\prescriptions\p1",
+    #     r"C:\data\prescriptions\p2",
+    #     r"D:\more\prescriptions\p3",
+    # ]
+    # cmd = build_exe_cmd(EXE_PATH, ACTION, config=CONFIG_TOML, batch_folders=FOLDERS, start_over=True)
+
+    # 3) Collect inbound
+    # ACTION = "collect"
+    # cmd = build_exe_cmd(
+    #     EXE_PATH, ACTION,
+    #     config=CONFIG_TOML,
+    #     inbound=None, work=None, work_id=None,
+    #     delete_inbound=False, inbound_count=None,
+    # )
+
+    exit_code, lines = run_uploader(cmd, working_dir=WORKING_DIR)
     print(f"\n▶ Process finished with exit code {exit_code}")
-    print("Last Log Line:", log_lines[-1])
-    # You now have every line in `log_lines` if you want to parse or save it:
-    # Path("uploader.log").write_text("\n".join(log_lines), encoding="utf-8")
+    if lines:
+        print("Last Log Line:", lines[-1])
