@@ -10,7 +10,7 @@
       <change beforePath="$PROJECT_DIR$/automation_engine/kroll_upload_prescription.py" beforeDir="false" afterPath="$PROJECT_DIR$/automation_engine/kroll_upload_prescription.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/automation_engine/load_inbound_data.py" beforeDir="false" afterPath="$PROJECT_DIR$/automation_engine/load_inbound_data.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/automation_engine/logger.py" beforeDir="false" afterPath="$PROJECT_DIR$/automation_engine/logger.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/local_run.py" beforeDir="false" afterPath="$PROJECT_DIR$/local_run.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/build_exe.bat" beforeDir="false" afterPath="$PROJECT_DIR$/build_exe.bat" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/prescription_uploader.exe" beforeDir="false" afterPath="$PROJECT_DIR$/prescription_uploader.exe" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/run.py" beforeDir="false" afterPath="$PROJECT_DIR$/run.py" afterDir="false" />
     </list>

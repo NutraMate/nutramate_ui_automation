@@ -63,7 +63,7 @@ class CollectInboundData:
         self.kr_w, self.kr_h = self.ui_action.screen_size
 
         self.default_retry = config_data["upload_prescription"]["default_retry"]
-        self.unsecured = config_data["pharmacy"]["data_encrypted"]
+        self.data_encrypted = config_data["pharmacy"]["data_encrypted"]
         self.recent_first = config_data["load_inbound"]["recent_first"]
 
         self.delete_inbound = delete_inbound
@@ -357,7 +357,7 @@ class CollectInboundData:
 
         document_full_name = os.path.split(document_path)[-1]
 
-        if self.unsecured:
+        if not self.data_encrypted:
             # Unencrypted flow
             document_folder = os.path.join(self.work_id_path, document_full_name)
             os.makedirs(document_folder, exist_ok=True)

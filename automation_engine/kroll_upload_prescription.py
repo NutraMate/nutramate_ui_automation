@@ -61,12 +61,13 @@ class KrollUploadPrescription:
             config_data = tomllib.load(f)
 
         self.pharmacy_id = config_data["pharmacy"]["pharmacy_id"]
+        self.data_encrypted = config_data["pharmacy"]["data_encrypted"]
         prescription_logs_file = os.path.join(prescription_folder, "logs.log")
         prescription_flow_file = os.path.join(prescription_folder, "automation_flow_config.yml")
         prescription_data_file = os.path.join(prescription_folder, "prescription.json")
         self.prescription_path = os.path.join(prescription_folder, "sample.pdf")
 
-        self.logging = Logger(prescription_logs_file)
+        self.logging = Logger(prescription_logs_file, self.data_encrypted)
         self.logging.info(f"Pharmacy ID: {self.pharmacy_id}")
         self.logging.info(f"Prescription Folder: {prescription_folder}")
         self.logging.info(f"Logs File: {prescription_logs_file}")
@@ -79,6 +80,7 @@ class KrollUploadPrescription:
         self.form_length_in_drug_search = config_data["upload_prescription"]["form_length_in_drug_search"][0]
         self.check_sig_change_needed = config_data["upload_prescription"]["check_sig_change_needed"]
         self.default_retry = config_data["upload_prescription"]["default_retry"]
+
         self.wait_for = config_data["wait_for"]
 
         self.flow_config_path = prescription_flow_file
@@ -566,15 +568,20 @@ class KrollUploadPrescription:
         refill_pos = []
         disp_info_xx = None
 
+        look_upload_button_in_grids = [1, 3]
+
         for word in search_result:
-
             if word["word"] in search_for and len(word["positions"]) and not upload_button:
-                px, py = word["positions"][0]["pos_details"]["position"]
-                px += self.element_pos["kroll_window"][0]
-                py += self.element_pos["kroll_window"][1]
-                upload_button = [px, py]
+                for pos_ix, pos_data in enumerate(word["positions"]):
+                    pos_details = pos_data["pos_details"]
+                    if pos_details["grid"] in look_upload_button_in_grids:
+                        px, py = pos_details["position"]
+                        px += self.element_pos["kroll_window"][0]
+                        py += self.element_pos["kroll_window"][1]
+                        upload_button = [px, py]
 
-                self.logging.info(f"Upload Script Button Position: {upload_button}")
+                        self.logging.info(f"Upload Script Button Position: {upload_button}")
+                        break
 
             if word["word"] == jd_call and len(word["positions"]) and not jd_button_pos:
                 px, py = word["positions"][0]["pos_details"]["position"]
@@ -712,7 +719,7 @@ class KrollUploadPrescription:
     def _write_prescription_path(self, page_count):
 
         def _pres_attached_status():
-            self.ui_action.sleep(page_count)
+            # self.ui_action.sleep(page_count)
             loop_count = 0
             for _ in range(self.default_retry):
                 search_for_r = ["decoding barcode(s) on page"]

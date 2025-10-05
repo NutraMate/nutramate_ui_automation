@@ -37,8 +37,9 @@ LOCAL_RUN = os.getenv("LOCAL_RUN", None)
 
 class Logger:
 
-    def __init__(self, log_path):
+    def __init__(self, log_path, data_encrypted):
         self.log_path = log_path
+        self.data_encrypted = data_encrypted
         self.log_entries = []
 
     def save_log(self, pharmacy_id, prescription_id: str = ""):
@@ -51,9 +52,7 @@ class Logger:
         • Temp file is deleted automatically
         """
 
-        log_path = os.path.split(self.log_path)[0]
-
-        if log_path.endswith(".enc"):
+        if self.data_encrypted:
             log_file_path = self.log_path+".enc"
             with ExitStack() as stack:
                 # 1️⃣  Create temp file and dump plaintext log lines

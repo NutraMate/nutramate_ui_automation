@@ -15,6 +15,7 @@ nuitka ^
   --show-progress ^
   --show-memory ^
   --include-data-dir=automation_engine=automation_engine ^
+  --include-module=tabulate ^
   --follow-imports ^
   --windows-console-mode=force ^
   local_run.py

@@ -1,7 +1,7 @@
 [pharmacy]
 # PHARMACY_D_ID = "95ONYM7"
 # PHARMACY_T_ID = "31JWTY0"
-pharmacy_id = "95ONYM7"
+pharmacy_id = "31JWTY0"
 data_encrypted = true
 
 [upload_prescription]
