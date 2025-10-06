@@ -46,7 +46,9 @@ class CollectInboundData:
             config_data = tomllib.load(f)
 
         self.pharmacy_id = config_data["pharmacy"]["pharmacy_id"]
-        self.logging = Logger(logs_file)
+        self.data_encrypted = config_data["pharmacy"]["data_encrypted"]
+
+        self.logging = Logger(logs_file, self.data_encrypted)
         self.logging.info(f"Inbound Storage: {inbound_storage_folder}")
         self.logging.info(f"Work Storage: {work_storage_folder}")
         self.logging.info(f"Logs File: {logs_file}")
@@ -63,7 +65,6 @@ class CollectInboundData:
         self.kr_w, self.kr_h = self.ui_action.screen_size
 
         self.default_retry = config_data["upload_prescription"]["default_retry"]
-        self.data_encrypted = config_data["pharmacy"]["data_encrypted"]
         self.recent_first = config_data["load_inbound"]["recent_first"]
 
         self.delete_inbound = delete_inbound
