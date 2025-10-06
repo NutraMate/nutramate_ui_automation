@@ -8,7 +8,7 @@ data_encrypted = true
 copy_over_without_strength = true
 keep_updating_drugs = false
 form_length_in_drug_search = ["full", "short"]
-check_sig_change_needed = false
+check_sig_change_needed = true
 default_retry = 10
 
 [load_inbound]

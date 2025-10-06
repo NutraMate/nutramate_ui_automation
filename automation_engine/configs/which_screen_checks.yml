@@ -31,13 +31,13 @@ drug_profile:
   "2": ["order drug"]
   "3": ["pack size", "retail"]
   "4": ["markup percent"]
+select_prescription:
+  "1": ["open", "new folder"]
+  "2": ["save", "cancel"]
+  "3": ["file name"]
 upload_prescription:
   "1": ["reference #", "load image", "zoom"]
   "2": ["# of rxs on page"]
   "3": ["brightness"]
   "4": ["saturation"]
-select_prescription:
-  "1": ["open", "new folder"]
-  "2": ["save", "cancel"]
-  "3": ["file name"]
-  "4": ["open", "cancel"]
+

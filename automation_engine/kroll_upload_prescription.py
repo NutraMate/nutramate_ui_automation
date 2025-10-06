@@ -3,6 +3,7 @@ import re
 import sys
 import copy
 
+import math
 import yaml
 import json
 import time
@@ -652,90 +653,79 @@ class KrollUploadPrescription:
                         break
 
             if select_prescription_screen:
-                try:
-                    page_count = int(self.pr_data.get("PageCount") or 1)
-                except (TypeError, ValueError):
-                    page_count = 1
-                page_count = max(1, page_count)
+                # try:
+                #     page_count = int(self.pr_data.get("PageCount") or 1)
+                # except (TypeError, ValueError):
+                #     page_count = 1
+                # page_count = max(1, page_count)
 
-                prescription_added = self._write_prescription_path(page_count)
+                x, y, w, h = self.element_pos["kroll_window"]
+                cx = int(x + w / 2)
+                cy = int(y + h / 2)
+
+                prescription_added = self._write_prescription_path(cx, cy)
 
                 if prescription_added:
-                    x, y, w, h = self.element_pos["kroll_window"]
-                    cx = int(x + w / 2)
-                    cy = int(y + h / 2)
-                    self.ui_action.click_at(cx, cy)
-                    self.ui_action.action("enter")
+                    # Get number of meds per page
+                    meds = self.pr_data.get("Medicine-Details", []) or []
 
-                    current_screen = self._get_current_screen(looking_for=["drop_off"])
-                    if current_screen in ["drop_off"]:
-                        # Get number of meds per page
-                        meds = self.pr_data.get("Medicine-Details", []) or []
+                    # Start with all pages from 1, page_count initialized to 0
+                    # page_totals = {p: 0 for p in range(1, page_count + 1)}
 
-                        # Start with all pages from 1, page_count initialized to 0
-                        # page_totals = {p: 0 for p in range(1, page_count + 1)}
+                    # Count meds per page; default PageNum to 1 if missing/invalid
+                    # for item in meds:
+                    #     p = item.get("PageNum", 1)
+                    #     try:
+                    #         p = int(p)
+                    #     except (TypeError, ValueError):
+                    #         p = 1
+                    #     if p < 1:
+                    #         p = 1
+                    #     page_totals[p] = page_totals.get(p, 0) + 1  # keep counts even if p > page_count
 
-                        # Count meds per page; default PageNum to 1 if missing/invalid
-                        # for item in meds:
-                        #     p = item.get("PageNum", 1)
-                        #     try:
-                        #         p = int(p)
-                        #     except (TypeError, ValueError):
-                        #         p = 1
-                        #     if p < 1:
-                        #         p = 1
-                        #     page_totals[p] = page_totals.get(p, 0) + 1  # keep counts even if p > page_count
+                    page_totals = {1: len(meds)}
+                    self.logging.info(f"Rx Count Per Page: {page_totals}")
 
-                        page_totals = {1: len(meds)}
-                        self.logging.info(f"Rx Count Per Page: {page_totals}")
+                    cx = int(np.mean([cx, self.element_pos["kroll_window"][0]]))
 
-                        cx = int(np.mean([cx, self.element_pos["kroll_window"][0]]))
+                    for page_num, rx_count in page_totals.items():
+                        self.ui_action.click_at(cx, cy)
+                        [self.ui_action.action("tab") for _ in range(2)]
+                        self.ui_action.ctrl_hotkey("a")
+                        self.ui_action.write_text(rx_count)
 
-                        for page_num, rx_count in page_totals.items():
-                            self.ui_action.click_at(cx, cy)
-                            [self.ui_action.action("tab") for _ in range(2)]
-                            self.ui_action.ctrl_hotkey("a")
-                            self.ui_action.write_text(rx_count)
+                        # if page_num < page_count:
+                        #     self.ui_action.ctrl_hotkey("right")
+                        #     self.ui_action.sleep(self.wait_for["default"])
 
-                            # if page_num < page_count:
-                            #     self.ui_action.ctrl_hotkey("right")
-                            #     self.ui_action.sleep(self.wait_for["default"])
+                    # for _, rx_count in list(page_totals.items())[-2::-1]:
+                    #     if not rx_count:
+                    #         break
+                    #     self.ui_action.ctrl_hotkey("left")
+                    # self.ui_action.ctrl_hotkey("d")
+                    # [self.ui_action.action("tab") for _ in range(9)]
+                    # self.ui_action.action("up")
+                    self.ui_action.sleep(self.wait_for["default"])
 
-                        # for _, rx_count in list(page_totals.items())[-2::-1]:
-                        #     if not rx_count:
-                        #         break
-                        #     self.ui_action.ctrl_hotkey("left")
-                        # self.ui_action.ctrl_hotkey("d")
-                        # [self.ui_action.action("tab") for _ in range(9)]
-                        # self.ui_action.action("up")
-                        self.ui_action.sleep(self.wait_for["default"])
-                        # self.ui_action.ctrl_hotkey("d")
-                        return True
+                    # self.ui_action.ctrl_hotkey("d")
+                    return True
 
         self.response_message = ("Unable to upload the prescription file. "
                                  "Please try again, and if the issue persists, contact support.")
         return False
 
-    def _write_prescription_path(self, page_count):
+    def _write_prescription_path(self, cx, cy):
 
         def _pres_attached_status():
-            # self.ui_action.sleep(page_count)
-            loop_count = 0
             for _ in range(self.default_retry):
-                search_for_r = ["decoding barcode(s) on page"]
-                search_result_r = self._find_words_positions(search_for_r)
+                c_screen = self._get_current_screen(looking_for=["drop_off"], retry=1)
+                if c_screen == "drop_off":
+                    return True
 
-                for rc_word in search_result_r:
-                    if rc_word["word"] in search_for_r and not len(rc_word["positions"]):
-                        loop_count += 1
-                        if loop_count == 3:
-                            self.logging.info(f"Attached Prescription!")
-                            return True
-
-                        continue
-
+                # self.ui_action.click_at(cx, cy)
+                self.ui_action.ctrl_hotkey("s")
+                self.ui_action.action("f11")
                 self.ui_action.sleep(self.wait_for["default"])
-                self.logging.info(f"Attaching Prescription: Decoding Barcode(s) on Pages")
 
             return False
 
@@ -776,11 +766,9 @@ class KrollUploadPrescription:
 
                 # Use the decrypted file path in the UI
                 self.ui_action.write_text(text=tmp_path, action="enter")
-
-                for _ in range(self.default_retry):
-                    current_screen = self._get_current_screen(looking_for=["upload_prescription"])
-                    if current_screen == "upload_prescription":
-                        return _pres_attached_status()
+                current_screen = self._get_current_screen(looking_for=["upload_prescription"])
+                if current_screen == "upload_prescription":
+                    return _pres_attached_status()
 
         else:
             self.ui_action.write_text(text=self.prescription_path, action="enter")
@@ -907,8 +895,13 @@ class KrollUploadPrescription:
             existed_rx_strength = existed_drug_info["strength"]
             rx_strength = rx_data.get("Strength", "").replace(" ", "").lower()
             rx_strength = rx_strength.replace("-", "/")
-            strength_similarity = self._words_similarity(existed_rx_strength, rx_strength, "Strength")
-            similar_strength = True if strength_similarity > 0.8 else False
+            check_similarities = {
+                "strength": [existed_rx_strength, rx_strength],
+            }
+            similarities = drug_forms.group_similarity(check_similarities)
+            self.logging.info(f"API Similarities: {similarities}")
+            # strength_similarity = self._words_similarity(existed_rx_strength, rx_strength, "Strength")
+            similar_strength = True if similarities.scores.get("strength", 0.0) > 0.8 else False
 
             # drug change required because strength or form is different
             if similar_strength:
@@ -1542,6 +1535,10 @@ class KrollUploadPrescription:
 
             # function to get table data from patient profile
             def _get_patient_filtered_rxs(rx_search) -> tuple[bool, dict]:
+                self.ui_action.sleep(self.wait_for["default"])
+                last_screenshot = self.ui_action.screenshot()
+                last_similarity = float(1.0)
+
                 self.ui_action.shift_hotkey("f3")
                 self.ui_action.alt_hotkey("o")
                 self.ui_action.action("f")
@@ -1549,12 +1546,10 @@ class KrollUploadPrescription:
                 self.logging.info(f"Filtering All Rxs using: {rx_search}")
                 self.ui_action.write_text(text=rx_search)
 
-                last_screenshot = self.ui_action.screenshot()
-                last_similarity = 1.0
-
                 for _ in range(2):
                     self.ui_action.action("tab")
                 self.ui_action.action("space")
+                self.ui_action.sleep(self.wait_for["default"])
 
                 for _ in range(self.default_retry):
                     current_screenshot = self.ui_action.screenshot()
@@ -1571,11 +1566,12 @@ class KrollUploadPrescription:
                     similarity = equal_pixels.mean()
                     self.logging.info(f"Screens Similarity: {similarity}")
 
-                    if int(similarity) == int(last_similarity):
+                    if round(similarity, 2) == round(last_similarity, 2):
                         break
 
-                    last_similarity = similarity
+                    last_similarity = copy.copy(similarity)
                     last_screenshot = current_screenshot.copy()
+                    self.ui_action.sleep(self.wait_for["default"])
 
                 table_of = "patient_drug"
 
