@@ -3,7 +3,6 @@ import re
 import sys
 import copy
 
-import math
 import yaml
 import json
 import time
