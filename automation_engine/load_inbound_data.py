@@ -217,26 +217,37 @@ class CollectInboundData:
             self.ui_action.action("tab")
 
         # Ensure correct sorting of pending list
-        search_result = self._find_words_positions(["inbound documents"], [1])
+        search_result = self._find_words_positions(["date", "description"], [1])
+        dx, dy, dxx, dyy = [None for _ in range(4)]
+        date_pos = []
         for word in search_result:
-            if word["positions"]:
-                coordinate = word["positions"][0]["pos_details"]["coordinate"]
-                self.logging.info(f"Inbound Documents Coordinates: {coordinate}")
-                screenshot = self.ui_action.screenshot()
-                red_or_green, expanded_box = self._detect_green_or_red(screenshot, coordinate)
+            if word["word"] == "date" and len(word["positions"]):
+                dx, dy, _, _ = word["positions"][0]["pos_details"]["coordinate"]
+                date_pos = word["positions"][0]["pos_details"]["position"]
 
-                if self.recent_first:
-                    change_order = True if red_or_green == "red" else False
-                else:
-                    change_order = True if red_or_green == "green" else False
+            if word["word"] == "description" and len(word["positions"]):
+                _, _, dxx, dyy = word["positions"][0]["pos_details"]["coordinate"]
 
-                if change_order:
-                    min_x, min_y, max_x, max_y = map(int, expanded_box)
-                    cx = min_x + ((max_x - min_x) >> 1)
-                    cy = min_y + ((max_y - min_y) >> 1)
-                    self.ui_action.click_at(cx + self.kr_x, cy + self.kr_y + 5)
-                    self.ui_action.sleep(1)
-                break
+        coordinate = [dx, dy, dxx, dyy]
+        self.logging.info(f"Date Description Coordinates: {coordinate}")
+        if any([point is None for point in coordinate]):
+            return step_status, "Unable to find date description coordinates.", inbound_documents
+        self.logging.info(f"Date Coordinates: {date_pos}")
+
+        screenshot = self.ui_action.screenshot()
+        red_or_green, _ = self._detect_green_or_red(screenshot, coordinate)
+        if self.recent_first:
+            change_order = True if red_or_green == "green" else False
+        else:
+            change_order = True if red_or_green == "red" else False
+
+        self.logging.info(
+            f"Current List Status: {red_or_green} | Recent First: {self.recent_first} | Change Needed?: {change_order}"
+        )
+        if change_order:
+            pos_x, pos_y = date_pos
+            self.ui_action.click_at(pos_x + self.kr_x, pos_y + self.kr_y)
+            self.ui_action.sleep(1)
 
         # Work item folder
         os.makedirs(self.work_id_path, exist_ok=True)
@@ -518,7 +529,7 @@ class CollectInboundData:
         return screen_name
 
     def _detect_green_or_red(
-            self, img, coordinate, smin=80, vmin=60, green_deg_tol=22, red_deg_tol=16, expand_times=0.5
+            self, img, coordinate, smin=80, vmin=60, green_deg_tol=22, red_deg_tol=16, expand_times=0
     ):
         """
         Detect if the expanded region contains green or red pixels (never both).

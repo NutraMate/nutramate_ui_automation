@@ -29,6 +29,7 @@ from .ui_actions import UIAction
 from .ui_analysis import UIAnalysis
 from .win_software_controller import WinSoftwareManager
 from .microservices import pharmacy_drugs, drug_forms
+from .drugCombination import classify_fixed_dose_combo
 
 from . import SCRIPT_TITLE, DECRYPT_ENDPOINT
 
@@ -875,19 +876,21 @@ class KrollUploadPrescription:
         existed_drug_din = existed_rx.get("DIN", "")
         if existed_drug_din:    # if existed_rx available
 
-            # collect current drug profile data
-            if self.keep_updating_drugs or not existed_rx.get("Route", ""):
-                update_drug_info = self._get_drug_profile_data()
-                if not update_drug_info:
-                    return False, pack_size, change_drug
-                self.logging.info(f"Updated drug database")
-
             din_search_list = pharmacy_drugs.get_by_din(self.pharmacy_id, existed_drug_din)
             if din_search_list:
                 existed_drug_info = din_search_list[0]
             else:
                 self.response_message = f"Unable to find a drug with DIN {existed_drug_din} in the database."
                 return False, pack_size, change_drug
+
+            if self.keep_updating_drugs or not existed_drug_info.get("strength", ""):
+                update_drug_info = self._get_drug_profile_data()
+                if not update_drug_info:
+                    return False, pack_size, change_drug
+                self.logging.info(f"Updated drug database since strength missing")
+
+            din_search_list = pharmacy_drugs.get_by_din(self.pharmacy_id, existed_drug_din)
+            existed_drug_info = din_search_list[0]
             self.logging.info(f"Collect drug from database: {existed_drug_info}")
 
             # check if strength
@@ -897,6 +900,9 @@ class KrollUploadPrescription:
             check_similarities = {
                 "strength": [existed_rx_strength, rx_strength],
             }
+            self.logging.info(
+                f"Check Strength Similarity: [copy_over_strength {existed_rx_strength} | asked_strength {rx_strength}]"
+            )
             similarities = drug_forms.group_similarity(check_similarities)
             self.logging.info(f"API Similarities: {similarities}")
             # strength_similarity = self._words_similarity(existed_rx_strength, rx_strength, "Strength")
@@ -2052,7 +2058,11 @@ class KrollUploadPrescription:
         curr_sig = pyperclip.paste()
         self.logging.info(f"Current SIG: {curr_sig}")
 
-        self.ui_action.action("tab")
+        if len(self.element_pos["disp_qty"]):
+            px, py = self.element_pos["disp_qty"]
+            self.ui_action.click_at(px, py)
+        else:
+            self.ui_action.action("tab")
         self.ui_action.copy()
         curr_qty = pyperclip.paste()
         self.logging.info(f"Current Dispense Qty: {curr_qty}")
@@ -2441,10 +2451,9 @@ class KrollUploadPrescription:
 
         return similarity_score
 
-    @staticmethod
-    def is_combination_drug(gn_name, st_name):
-        g_comb = "/" in gn_name
-        cleaned = re.sub(r'[^0-9/]', '', st_name)
-        s_comb = bool(re.search(r'\d+/\d+', cleaned))
+    def is_combination_drug(self, gn_name, st_name):
+        # g_comb = "/" in gn_name
+        # cleaned = re.sub(r'[^0-9/]', '', st_name)
+        # s_comb = bool(re.search(r'\d+/\d+', cleaned))
 
-        return any((g_comb, s_comb))
+        return classify_fixed_dose_combo(st_name, gn_name, self.logging)
