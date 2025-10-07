@@ -40,6 +40,7 @@ DEFAULT_FLOW_CONFIG = os.path.join(
 
 NUMBER_RE = re.compile(r'\d+\.\d+|\d+|\.\d+')
 NONALPHA_SPLIT = re.compile(r'[^A-Z]+')
+VALID_STRENGTH_TOKEN = re.compile(r'^(?=.*\d)[0-9a-zA-Z./\-%%µμ]+$')
 
 
 def _default_preprocess(x: str) -> str:
@@ -883,7 +884,7 @@ class KrollUploadPrescription:
                 self.response_message = f"Unable to find a drug with DIN {existed_drug_din} in the database."
                 return False, pack_size, change_drug
 
-            if self.keep_updating_drugs or not existed_drug_info.get("strength", ""):
+            if self.keep_updating_drugs or len(existed_drug_info.get("form", "")) <= 3:
                 update_drug_info = self._get_drug_profile_data()
                 if not update_drug_info:
                     return False, pack_size, change_drug
@@ -1194,14 +1195,8 @@ class KrollUploadPrescription:
                         drug_db = pharmacy_drugs.get_by_din(self.pharmacy_id, din)
                         drug_db = drug_db[0] if drug_db else {}
                         if drug_db:
-                            c_drug_name = drug_db.get("drug")
-                            _, cd_strength, cd_form = self.split_drug_string(c_drug_name)
-
-                            if not drug_db.get("strength", ""):
-                                drug_db["strength"] = cd_strength
-
-                            if not drug_db.get("form", ""):
-                                result = drug_forms.resolve_drug_form(record["Form"])
+                            if len(drug_db["form"]) <= 3:
+                                result = drug_forms.resolve_drug_form(drug_db["form"])
                                 rx_form, form_score = result.standard_form, result.score
                                 self.logging.info(
                                     f"Found Standard Form: `{rx_form}` ({form_score}) for `{record["Form"]}`"
@@ -1650,17 +1645,7 @@ class KrollUploadPrescription:
                         drug_db = pharmacy_drugs.get_by_din(self.pharmacy_id, din)
                         drug_db = drug_db[0] if drug_db else {}
                         if drug_db:
-                            c_drug_name = drug_db.get("drug")
-                            _, cd_strength, cd_form = self.split_drug_string(c_drug_name)
-
-                            if not drug_db.get("strength", ""):
-                                drug_db["strength"] = cd_strength
-
-                            if not drug_db.get("form", ""):
-                                drug_db["form"] = cd_form
-                            else:
-                                drug_db["form"] = re.match(r"^\w+", drug_db["form"]).group()
-
+                            drug_db["form"] = re.match(r"^\w+", drug_db["form"]).group()
                             self.logging.info(f"Found DB info using {din}: {drug_db}")
 
                         else:
@@ -1891,21 +1876,29 @@ class KrollUploadPrescription:
         return False, current_drug
 
     def split_drug_string(self, drug_str: str):
-        drug_str = re.sub(r"\s+", " ", drug_str.strip())
+        """
+            Splits a drug string into (name, strength, form).
+
+            Example:
+                Gauze (4" x 4") MIS → ('Gauze (4" x 4")', '', 'MIS')
+                Metformin 500mg TAB → ('Metformin', '500mg', 'TAB')
+            """
+        # Clean and split input
+        drug_str = re.sub(r"\s+", " ", str(drug_str).strip())
         parts = drug_str.split()
 
         d_form = ""
         d_strength = ""
 
-        # Step 1: check if last part is FORM (all caps)
-        if parts and parts[-1].isupper():
+        # Step 1: FORM → must be all caps and alphabetic only
+        if parts and parts[-1].isupper() and parts[-1].isalpha():
             d_form = parts.pop()
 
-        # Step 2: check if last remaining part is STRENGTH (starts with digit)
-        if parts and parts[-1][0].isdigit():
+        # Step 2: STRENGTH → must contain a digit and be made of valid chars only
+        if parts and VALID_STRENGTH_TOKEN.match(parts[-1]):
             d_strength = parts.pop()
 
-        # Step 3: remaining is NAME
+        # Step 3: Remaining → NAME
         d_name = " ".join(parts).strip()
 
         self.logging.info(f"Split Drug: {drug_str} -> [{d_name}], [{d_strength}], [{d_form}]")
