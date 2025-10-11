@@ -368,13 +368,13 @@ class CollectInboundData:
             return False
 
         document_full_name = os.path.split(document_path)[-1]
+        document_folder = os.path.join(self.work_id_path, document_full_name)
+        os.makedirs(document_folder, exist_ok=True)
+
+        sample_path = os.path.join(document_folder, document_full_name)
 
         if not self.data_encrypted:
             # Unencrypted flow
-            document_folder = os.path.join(self.work_id_path, document_full_name)
-            os.makedirs(document_folder, exist_ok=True)
-
-            sample_path = os.path.join(document_folder, document_full_name)
             extracted_path = os.path.join(document_folder, "extraction.json")
             prescription_path = os.path.join(document_folder, "prescription.json")
             pdf_path = os.path.join(document_folder, "sample.pdf")
@@ -393,11 +393,6 @@ class CollectInboundData:
 
         else:
             # Encrypted flow (batch via files-encryption)
-            enc_folder_name = document_full_name + ".enc"
-            document_folder = os.path.join(self.work_id_path, enc_folder_name)
-            os.makedirs(document_folder, exist_ok=True)
-
-            sample_path = os.path.join(document_folder, enc_folder_name)
             extracted_path = os.path.join(document_folder, "extraction.json.enc")
             prescription_path = os.path.join(document_folder, "prescription.json.enc")
             pdf_enc_path = os.path.join(document_folder, "sample.pdf.enc")
@@ -447,6 +442,9 @@ class CollectInboundData:
                             if "filename" in it and "encrypted" in it}
 
             for in_name, out_path in target_map.items():
+                if not out_path.endswith(".enc"):
+                    out_path += ".enc"
+                print(out_path)
                 b64 = name_to_blob.get(in_name, "")
                 if not b64:
                     raise ValueError(f"Encryption API missing item for {in_name}")

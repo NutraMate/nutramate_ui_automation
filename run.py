@@ -188,7 +188,7 @@ if __name__ == "__main__":
 
     # ---- Action-specific knobs -------------------------------------------- #
     # Upload
-    UPLOAD_PATH = r"C:\Users\kroll\AppData\Roaming\NutraMate\storage\Oct 06\te8.pdf"
+    UPLOAD_PATH = r"C:\Users\kroll\AppData\Roaming\NutraMate\storage\oct 10\tg5.pdf"
 
     # Batch (space-separated folders after --folders)
     BATCH_FOLDERS = [

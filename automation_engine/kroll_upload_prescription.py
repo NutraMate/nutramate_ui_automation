@@ -81,6 +81,8 @@ class KrollUploadPrescription:
         # 0 -> full, 1 -> short
         self.form_length_in_drug_search = config_data["upload_prescription"]["form_length_in_drug_search"][0]
         self.check_sig_change_needed = config_data["upload_prescription"]["check_sig_change_needed"]
+        self.patient_profile_drug_status = config_data["upload_prescription"]["patient_profile_drug_status"]
+        self.patient_profile_drug_priority = config_data["upload_prescription"]["patient_profile_drug_priority"]
         self.default_retry = config_data["upload_prescription"]["default_retry"]
 
         self.wait_for = config_data["wait_for"]
@@ -1664,8 +1666,32 @@ class KrollUploadPrescription:
                                 "strength": cd_strength
                             }
 
+                        d_status = re.sub(r"\s+", " ", record.get("Status", ""))
+                        if not d_status:
+                            d_rc_status = "blank"
+                        else:
+                            rx_status_similarity = [{
+                                pob_status: self._words_similarity(
+                                        pob_status, d_status, "Status", "partial"
+                                    )
+                                } for pob_status in self.patient_profile_drug_status
+                            ]
+                            self.logging.info(f"Status Similarities: {rx_status_similarity}")
+                            closet_status, sim_score = max(
+                                ((k, v) for d in rx_status_similarity for k, v in d.items()),
+                                key=lambda x: x[1]
+                            )
+                            self.logging.info(f"Found Status: {closet_status} ({sim_score})")
+
+                            if sim_score > 0.3:
+                                d_rc_status = closet_status
+                            else:
+                                d_rc_status = "other"
+
                         rx_row = {
-                            "Status": record.get("Status", ""),
+                            "Status": d_status,
+                            "SRef": d_rc_status,
+                            "SPriority": self.patient_profile_drug_priority[d_rc_status],
                             "U": record.get("U", ""),
                             "DIN": din,
                             "Days": record.get("Days", ""),
@@ -1695,65 +1721,46 @@ class KrollUploadPrescription:
                 if missing_dins:
                     self.rx_comment += f" Missing DIN(s) {missing_dins} in patient's profile Rxs;"
 
-                # collect relevant drugs to search - combination or regular drugs
-                asked_generic_name = rx_data.get("GenericName", "")
-                rx_strength = rx_data.get("Strength", "").replace(" ", "").replace("-", "/")
-                asked_combination_drug = self.is_combination_drug(asked_generic_name, rx_strength)
-                self.logging.info(
-                    f"Asked Combination Drug? ({asked_generic_name},{rx_strength}):{asked_combination_drug}"
-                )
-
-                search_list = existed_rx_db[existed_rx_db["CombinationDrug"] == asked_combination_drug].copy()
-                self.logging.info(f"# of Drugs to search: {search_list.shape[0]}")
-
-                if not search_list.empty:
-                    # filter using form
-                    asked_form = rx_data.get("Form", "")
-                    unique_forms = search_list["Form"].unique()
-                    rxs_forms_similarity = [
-                        {uq_rx_form: self._words_similarity(uq_rx_form, asked_form, "Form", "partial")}
-                        for uq_rx_form in unique_forms
-                    ]
-                    self.logging.info(f"Unique Forms Similarities: {rxs_forms_similarity}")
-                    closet_form, sim_score = max(
-                        ((k, v) for d in rxs_forms_similarity for k, v in d.items()),
-                        key=lambda x: x[1]
+                existed_rx_db = existed_rx_db[existed_rx_db["SPriority"] != -1].reset_index(drop=True)
+                if not existed_rx_db.empty:
+                    # collect relevant drugs to search - combination or regular drugs
+                    asked_generic_name = rx_data.get("GenericName", "")
+                    rx_strength = rx_data.get("Strength", "").replace(" ", "").replace("-", "/")
+                    asked_combination_drug = self.is_combination_drug(asked_generic_name, rx_strength)
+                    self.logging.info(
+                        f"Asked Combination Drug? ({asked_generic_name},{rx_strength}):{asked_combination_drug}"
                     )
-                    self.logging.info(f"Proceeding with Form: {closet_form} ({sim_score})")
 
-                    search_list = search_list[search_list["Form"] == closet_form]
-                    self.logging.info(f"# of Drugs to search after filter using form: {search_list.shape[0]}")
+                    search_list = existed_rx_db[existed_rx_db["CombinationDrug"] == asked_combination_drug].copy()
+                    self.logging.info(f"# of Drugs to search: {search_list.shape[0]}")
 
-                    if sim_score > 0.5:     # 0.5
-                        # filter using rx-name against drug name
-                        if not (filtered_with_strength or self.copy_over_without_strength):
-                            rx_name += f" {rx_data.get("Strength", "").replace(" ", "")}"
-
-                        col_name = "BrandName" if filtered_with == "brand" else "GenericName"
-                        unique_drug_names = search_list[col_name].unique()
-                        method = "full" if asked_combination_drug else "partial"
-
-                        rxs_generics_similarity = [
-                            {
-                                uq_drug_name: self._words_similarity(
-                                    uq_drug_name, rx_name, filtered_with.upper(), method
-                                )
-                            } for uq_drug_name in unique_drug_names
+                    if not search_list.empty:
+                        # filter using form
+                        asked_form = rx_data.get("Form", "")
+                        unique_forms = search_list["Form"].unique()
+                        rxs_forms_similarity = [
+                            {uq_rx_form: self._words_similarity(uq_rx_form, asked_form, "Form", "partial")}
+                            for uq_rx_form in unique_forms
                         ]
-
-                        self.logging.info(f"Unique {col_name} Similarities: {rxs_generics_similarity}")
-                        closet_drug_name, sim_score = max(
-                            ((k, v) for d in rxs_generics_similarity for k, v in d.items()),
+                        self.logging.info(f"Unique Forms Similarities: {rxs_forms_similarity}")
+                        closet_form, sim_score = max(
+                            ((k, v) for d in rxs_forms_similarity for k, v in d.items()),
                             key=lambda x: x[1]
                         )
-                        self.logging.info(f"Most Similar {col_name}: {closet_drug_name} ({sim_score})")
+                        self.logging.info(f"Proceeding with Form: {closet_form} ({sim_score})")
 
-                        if sim_score < 0.7 and filtered_with == "generic":
-                            filtered_with = "brand"
-                            self.logging.info(f"Comparing `{rx_name}` against BrandName column.")
+                        search_list = search_list[search_list["Form"] == closet_form]
+                        self.logging.info(f"# of Drugs to search after filter using form: {search_list.shape[0]}")
 
-                            col_name = "BrandName"
+                        if sim_score > 0.5:     # 0.5
+                            # filter using rx-name against drug name
+                            if not (filtered_with_strength or self.copy_over_without_strength):
+                                rx_name += f" {rx_data.get("Strength", "").replace(" ", "")}"
+
+                            col_name = "BrandName" if filtered_with == "brand" else "GenericName"
                             unique_drug_names = search_list[col_name].unique()
+                            method = "full" if asked_combination_drug else "partial"
+
                             rxs_generics_similarity = [
                                 {
                                     uq_drug_name: self._words_similarity(
@@ -1769,91 +1776,100 @@ class KrollUploadPrescription:
                             )
                             self.logging.info(f"Most Similar {col_name}: {closet_drug_name} ({sim_score})")
 
-                        # copy over most similar drug only if similarity greater then 70%
-                        if sim_score > 0.7:     # 0.7
-                            search_list = search_list[search_list[col_name] == closet_drug_name]
-                            self.logging.info(
-                                f"# of Drugs to search after filter using drug name: {search_list.shape[0]}"
-                            )
-                            self.logging.info(f"Final filtered list on `{filtered_with}`:\n{search_list.to_markdown()}")
+                            if sim_score < 0.7 and filtered_with == "generic":
+                                filtered_with = "brand"
+                                self.logging.info(f"Comparing `{rx_name}` against BrandName column.")
 
-                            possible_valid_drugs = []
-                            for _, drug_info in search_list.iterrows():
-                                copied_status = self._words_similarity(
-                                    drug_info['Status'], 'copied', 'Rx Copied?', 'partial'
-                                )
-                                if copied_status < 0.9:
-                                    possible_valid_drugs.append(drug_info)
-
-                            valid_drugs_df = pd.DataFrame(possible_valid_drugs)
-                            if not valid_drugs_df.equals(search_list):
-                                self.logging.info(f"Final filtered non-copied list:\n{valid_drugs_df.to_markdown()}")
-
-                            if valid_drugs_df.shape[0] >= 2:
-                                # Group by strength
-                                unique_strengths = valid_drugs_df["Strength"].unique()
-                                rxs_strength_similarity = [{
-                                    uq_rx_strength: self._words_similarity(
-                                        uq_rx_strength, rx_strength, "Strength",
-                                    )}
-                                    for uq_rx_strength in unique_strengths
+                                col_name = "BrandName"
+                                unique_drug_names = search_list[col_name].unique()
+                                rxs_generics_similarity = [
+                                    {
+                                        uq_drug_name: self._words_similarity(
+                                            uq_drug_name, rx_name, filtered_with.upper(), method
+                                        )
+                                    } for uq_drug_name in unique_drug_names
                                 ]
-                                self.logging.info(f"Unique Strength Similarities: {rxs_strength_similarity}")
-                                closet_strength, sim_score = max(
-                                    ((k, v) for d in rxs_strength_similarity for k, v in d.items()),
+
+                                self.logging.info(f"Unique {col_name} Similarities: {rxs_generics_similarity}")
+                                closet_drug_name, sim_score = max(
+                                    ((k, v) for d in rxs_generics_similarity for k, v in d.items()),
                                     key=lambda x: x[1]
                                 )
-                                self.logging.info(f"Most Similar Strength: {closet_strength} ({sim_score})")
+                                self.logging.info(f"Most Similar {col_name}: {closet_drug_name} ({sim_score})")
 
-                                valid_drugs_df = valid_drugs_df[valid_drugs_df["Strength"] == closet_strength]
+                            # copy over most similar drug only if similarity greater then 70%
+                            if sim_score > 0.7:     # 0.7
+                                search_list = search_list[search_list[col_name] == closet_drug_name]
                                 self.logging.info(
-                                    f"# of Drugs to search after filter using strength: {valid_drugs_df.shape[0]}"
+                                    f"# of Drugs to search after filter using drug name: {search_list.shape[0]}"
                                 )
-                                self.logging.info(f"Final strength filtered list:\n{valid_drugs_df.to_markdown()}")
+                                self.logging.info(
+                                    f"Final filtered list on `{filtered_with}`:\n{search_list.to_markdown()}"
+                                )
 
-                            if not valid_drugs_df.empty:
+                                # Select the group with lowest SPriority value
+                                groups = dict(tuple(search_list.groupby("SPriority")))
+                                lowest_priority = min(groups.keys())
+                                valid_drugs_df = groups[lowest_priority].reset_index(drop=True)
+
+                                # Print the lowest SPriority value
+                                self.logging.info(f"Highest Status Priority Found: {lowest_priority}")
+                                self.logging.info(
+                                    f"{valid_drugs_df.to_markdown()}"
+                                )
+
+                                if valid_drugs_df.shape[0] >= 2:
+                                    # Group by strength
+                                    unique_strengths = valid_drugs_df["Strength"].unique()
+                                    rxs_strength_similarity = [{
+                                        uq_rx_strength: self._words_similarity(
+                                            uq_rx_strength, rx_strength, "Strength",
+                                        )}
+                                        for uq_rx_strength in unique_strengths
+                                    ]
+                                    self.logging.info(f"Unique Strength Similarities: {rxs_strength_similarity}")
+                                    closet_strength, sim_score = max(
+                                        ((k, v) for d in rxs_strength_similarity for k, v in d.items()),
+                                        key=lambda x: x[1]
+                                    )
+                                    self.logging.info(f"Most Similar Strength: {closet_strength} ({sim_score})")
+
+                                    valid_drugs_df = valid_drugs_df[valid_drugs_df["Strength"] == closet_strength]
+                                    self.logging.info(
+                                        f"# of Drugs to search after filter using strength: {valid_drugs_df.shape[0]}"
+                                    )
+                                    self.logging.info(f"Final strength filtered list:\n{valid_drugs_df.to_markdown()}")
+
                                 current_drug = valid_drugs_df.iloc[0].to_dict()
-                            else:
-                                current_drug = search_list.iloc[0].to_dict()
-                            self.logging.info(f"Selecting record to copy-over: {current_drug}")
+                                self.logging.info(f"Selecting record to copy-over: {current_drug}")
 
-                            row_num = 0
-                            for rc_idx, key in enumerate(patient_rxs):
-                                if patient_rxs[key]["DIN"] == current_drug["DIN"]:
-                                    row_num = rc_idx
-                                    break
+                                row_num = 0
+                                for rc_idx, key in enumerate(patient_rxs):
+                                    if patient_rxs[key]["DIN"] == current_drug["DIN"]:
+                                        row_num = rc_idx
+                                        break
 
-                            self.logging.info(f"Selecting row number: {row_num}")
-                            [self.ui_action.action('down') for _ in range(row_num)]
+                                self.logging.info(f"Selecting row number: {row_num}")
+                                [self.ui_action.action('down') for _ in range(row_num)]
 
-                            # check if drug is already copied
-                            copied_status = self._words_similarity(
-                                current_drug['Status'], 'copied', 'Rx Copied?', 'partial'
-                            )
-                            if copied_status < 0.9:
                                 msg = f"Copy Overed Rx: ({current_drug["BrandName"]})"
                                 self.logging.info(msg)
                                 self.rx_comment += f" {msg};"
 
                                 self.ui_action.action("y")
+
                             else:
-                                msg = f"Didn't copy over - since drug has already been copied. "
-                                msg += f"{current_drug['DIN']} - {current_drug['BrandName']}"
+                                msg = (f"Didn't copy over, closet {filtered_with} found ({format(sim_score, ".2f")}): "
+                                       f"{closet_drug_name}")
                                 self.logging.info(msg)
                                 self.rx_comment += f" {msg};"
-                                current_drug = {}
-                                # self.response_message = msg
-                                # return False, current_drug
                         else:
-                            msg = (f"Didn't copy over, closet {filtered_with} found ({format(sim_score, ".2f")}): "
-                                   f"{closet_drug_name}")
-                            self.logging.info(msg)
-                            self.rx_comment += f" {msg};"
+                            self.rx_comment += f" Closet form found {closet_form}({sim_score}) for {asked_form};"
                     else:
-                        self.rx_comment += f" Closet form found {closet_form}({sim_score}) for {asked_form};"
+                        tag = "combination" if asked_combination_drug else "non-combination"
+                        self.rx_comment += f" Didn't find any {tag} drugs, matching to {rx_name},{rx_strength};"
                 else:
-                    tag = "combination" if asked_combination_drug else "non-combination"
-                    self.rx_comment += f" Didn't find any {tag} drugs, matching to {rx_name},{rx_strength};"
+                    self.rx_comment += f" All records have `copied` in their status;"
 
         self.ui_action.action("f11")
         current_screen = self._get_current_screen(looking_for=["drop_off"], retry=1)
@@ -1900,6 +1916,11 @@ class KrollUploadPrescription:
 
         # Step 3: Remaining → NAME
         d_name = " ".join(parts).strip()
+
+        parts = d_strength.split()
+        cleaned = [p for p in parts if not re.search(r"[A-Z]", p)]
+        d_strength = " ".join(cleaned).strip()
+        d_strength = re.sub(r"[^a-zA-Z0-9]+$", "", d_strength)
 
         self.logging.info(f"Split Drug: {drug_str} -> [{d_name}], [{d_strength}], [{d_form}]")
 
@@ -2444,9 +2465,10 @@ class KrollUploadPrescription:
 
         return similarity_score
 
-    def is_combination_drug(self, gn_name, st_name):
-        # g_comb = "/" in gn_name
-        # cleaned = re.sub(r'[^0-9/]', '', st_name)
-        # s_comb = bool(re.search(r'\d+/\d+', cleaned))
+    @staticmethod
+    def is_combination_drug(gn_name, st_name):
+        g_comb = "/" in gn_name
+        cleaned = re.sub(r'[^0-9/]', '', st_name)
+        s_comb = bool(re.search(r'\d+/\d+', cleaned))
 
-        return classify_fixed_dose_combo(st_name, gn_name, self.logging)
+        return any((g_comb, s_comb))    # classify_fixed_dose_combo(st_name, gn_name, self.logging)
