@@ -134,13 +134,13 @@ def run_uploader(
 if __name__ == "__main__":
     EXE_PATH = r"agent.exe"         # your compiled EXE
     WORKING_DIR = None              # or a folder path
-    CONFIG_TOML = r"C:\nutramate\config.toml"
+    CONFIG_TOML = r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\agent.toml"
 
     # ---- Choose one action block ----
 
     # 1) Upload a single prescription folder
     ACTION = "upload"
-    UPLOAD_FOLDER = r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\Sept 09\case1"
+    UPLOAD_FOLDER = r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\oct 12\db1.pdf"
     cmd = build_exe_cmd(
         EXE_PATH, ACTION,
         config=CONFIG_TOML,

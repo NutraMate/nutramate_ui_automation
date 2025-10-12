@@ -405,8 +405,7 @@ class KrollUploadPrescription:
             last_part = l_name[:3] if len(l_name) > 3 else l_name
             patient_name = f"{last_part},{first_part}"
 
-            self.ui_action.write_text(text=patient_name)
-            self.ui_action.action(action="f3")
+            self.ui_action.write_text(text=patient_name, action="enter")
 
             current_screen = self._get_current_screen(looking_for=["patient_profile", "patient_search_list"])
             if current_screen == "patient_profile":

@@ -179,15 +179,16 @@ def search_by_generic(
     generic: str,
     limit: int | None = 10,
     *,
+    strength: str | None = None,          # <-- NEW
     is_active: bool | None = None,
     base: str | None = None,
     token: str | None = None,
     timeout: int = DEFAULT_TIMEOUT,
-) -> t.List[dict]:
+) -> list[dict]:
     """
     Trigram similarity search on generic_name for a given pharmacy.
 
-    Endpoint: GET {base}/search-generic/?pharmacy_id=...&generic=...&limit=10[&is_active=true|false]
+    Endpoint: GET {base}/search-generic/?pharmacy_id=...&generic=...&limit=10[&strength=...][&is_active=true|false]
     Returns: list[{..., "similarity": float}] sorted by similarity desc.
     """
     if not pharmacy_id:
@@ -199,6 +200,8 @@ def search_by_generic(
     params: dict[str, t.Any] = {"pharmacy_id": pharmacy_id, "generic": generic}
     if limit is not None:
         params["limit"] = int(limit)
+    if strength:                               # <-- NEW
+        params["strength"] = strength
     if is_active is not None:
         params["is_active"] = "true" if bool(is_active) else "false"
 
@@ -211,15 +214,16 @@ def search_by_brand(
     brand: str,
     limit: int | None = 10,
     *,
+    strength: str | None = None,          # <-- NEW
     is_active: bool | None = None,
     base: str | None = None,
     token: str | None = None,
     timeout: int = DEFAULT_TIMEOUT,
-) -> t.List[dict]:
+) -> list[dict]:
     """
     Trigram similarity search on brand_name for a given pharmacy.
 
-    Endpoint: GET {base}/search-brand/?pharmacy_id=...&brand=...&limit=10[&is_active=true|false]
+    Endpoint: GET {base}/search-brand/?pharmacy_id=...&brand=...&limit=10[&strength=...][&is_active=true|false]
     Returns: list[{..., "similarity": float}] sorted by similarity desc.
     """
     if not pharmacy_id:
@@ -231,6 +235,8 @@ def search_by_brand(
     params: dict[str, t.Any] = {"pharmacy_id": pharmacy_id, "brand": brand}
     if limit is not None:
         params["limit"] = int(limit)
+    if strength:                               # <-- NEW
+        params["strength"] = strength
     if is_active is not None:
         params["is_active"] = "true" if bool(is_active) else "false"
 
