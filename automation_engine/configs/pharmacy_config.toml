@@ -4,17 +4,41 @@
 pharmacy_id = "95ONYM7"
 data_encrypted = true
 
+
 [upload_prescription]
 copy_over_without_strength = true
 keep_updating_drugs = false
-form_length_in_drug_search = ["full", "short"]
+
+form_length_in_drug_search = [
+    "full",
+    "short",
+]
+
 check_sig_change_needed = true
-patient_profile_drug_status = ["copied", "cancelled", "expired", "transferred out (inact)", "inact"]
-patient_profile_drug_priority = { "copied" = -1, "other" = -1, "blank" = 1, "cancelled" = 2, "expired" = 3, "transferred out (inact)" = 4, "inact" = 5 }
+
 default_retry = 10
+
+patient_profile_drug_status = [
+    "cancelled",
+    "backdated",
+    "expired",
+    "transferred out (inact)",
+    "inact",
+]
+
+[upload_prescription.patient_profile_drug_priority]
+other = -1
+blank = 1
+cancelled = 2
+backdated = 3
+expired = 4
+"transferred out (inact)" = 5
+inact = 6
+
 
 [load_inbound]
 recent_first = false
+
 
 [wait_for]
 load_patient_profile = 1

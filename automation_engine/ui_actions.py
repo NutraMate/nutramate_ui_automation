@@ -92,12 +92,12 @@ class UIAction:
         self.logger.info(f"Pressing, Shift+{key}")
         pyautogui.hotkey("shift", key)
 
-    def top_of_list(self, loop=50):
+    def top_of_list(self, loop=32):
         self.logger.info(f"Pressing, Up Key {loop} times")
         for _ in range(loop):
             pyautogui.press('up')
 
-    def bottom_of_list(self, loop=50):
+    def bottom_of_list(self, loop=32):
         self.logger.info(f"Pressing, Down Key {loop} times")
         for _ in range(loop):
             self.action('down')

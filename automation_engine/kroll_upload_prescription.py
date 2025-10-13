@@ -406,6 +406,7 @@ class KrollUploadPrescription:
             patient_name = f"{last_part},{first_part}"
 
             self.ui_action.write_text(text=patient_name, action="enter")
+            self.ui_action.action(action="f3")
 
             current_screen = self._get_current_screen(looking_for=["patient_profile", "patient_search_list"])
             if current_screen == "patient_profile":
@@ -908,7 +909,7 @@ class KrollUploadPrescription:
             similarities = drug_forms.group_similarity(check_similarities)
             self.logging.info(f"API Similarities: {similarities}")
             # strength_similarity = self._words_similarity(existed_rx_strength, rx_strength, "Strength")
-            similar_strength = True if similarities.scores.get("strength", 0.0) > 0.8 else False
+            similar_strength = True if similarities.scores.get("strength", 0.0) > 0.9 else False
 
             # drug change required because strength or form is different
             if similar_strength:
@@ -1260,16 +1261,16 @@ class KrollUploadPrescription:
                                 } for uq_rx_strength in unique_strengths
                             ]
                             self.logging.info(f"Strength Similarities: {rxs_strength_similarity}")
-                            closet_strength, strength_sim_score = max(
-                                ((k, v) for d in rxs_strength_similarity for k, v in d.items()),
-                                key=lambda x: x[1]
-                            )
-                            self.logging.info(f"Proceeding with Strength: {closet_strength} ({strength_sim_score})")
+                            max_score = max(score for d in rxs_strength_similarity for score in d.values())
+                            top_strengths = {strength for d in rxs_strength_similarity for strength, score in d.items()
+                                             if score == max_score}
 
-                            search_list = search_list[search_list["Strength"] == closet_strength]
                             self.logging.info(
-                                f"# of Drugs to search after filter using strength: {search_list.shape[0]}"
-                            )
+                                f"Proceeding with Strength(s): {', '.join(sorted(top_strengths))} ({max_score})")
+
+                            search_list = search_list[search_list["Strength"].isin(top_strengths)]
+                            self.logging.info(
+                                f"# of Drugs to search after filter using strength: {search_list.shape[0]}")
 
                             # filter using forms
                             def form_key(fs: str) -> str:
@@ -1291,13 +1292,13 @@ class KrollUploadPrescription:
                                 } for uq_rx_form in unique_forms
                             ]
                             self.logging.info(f"Unique Forms Similarities: {rxs_forms_similarity}")
-                            closet_form, sim_score = max(
-                                ((k, v) for d in rxs_forms_similarity for k, v in d.items()),
-                                key=lambda x: x[1]
-                            )
-                            self.logging.info(f"Proceeding with Form: {closet_form} ({sim_score})")
+                            max_score = max(score for d in rxs_forms_similarity for score in d.values())
+                            top_forms = {form for d in rxs_forms_similarity for form, score in d.items() if
+                                         score == max_score}
 
-                            search_list = search_list[search_list["Form"] == closet_form]
+                            self.logging.info(f"Proceeding with Form(s): {', '.join(sorted(top_forms))} ({max_score})")
+
+                            search_list = search_list[search_list["Form"].isin(top_forms)]
                             self.logging.info(f"# of Drugs to search after filter using form: {search_list.shape[0]}")
 
                             # filter using drug name
@@ -1321,16 +1322,17 @@ class KrollUploadPrescription:
                                 } for uq_drug_name in unique_drug_names
                             ]
                             self.logging.info(f"Unique {col_name} Similarities: {rxs_names_similarity}")
-                            closet_drug_name, sim_score = max(
-                                ((k, v) for d in rxs_names_similarity for k, v in d.items()),
-                                key=lambda x: x[1]
-                            )
-                            self.logging.info(f"Most Similar {col_name}: {closet_drug_name} ({sim_score})")
+                            max_score = max(score for d in rxs_names_similarity for score in d.values())
+                            top_names = {name for d in rxs_names_similarity for name, score in d.items() if
+                                         score == max_score}
 
-                            search_list = search_list[search_list[col_name] == closet_drug_name]
                             self.logging.info(
-                                f"# of Drugs to search after filter using drug name: {search_list.shape[0]}"
-                                f"\n{search_list.to_markdown()}"
+                                f"Most Similar {col_name}(s): {', '.join(sorted(top_names))} ({max_score})")
+
+                            search_list = search_list[search_list[col_name].isin(top_names)]
+                            self.logging.info(
+                                f"# of Drugs to search after {col_name} filter: {search_list.shape[0]}\n"
+                                f"{search_list.to_markdown()}"
                             )
 
                             # select drug with maximum on hand
@@ -1400,6 +1402,13 @@ class KrollUploadPrescription:
                 seen = set()
                 unique_records = []
 
+                current_screenshot = self.ui_action.screenshot()
+                ui_web_agent = UIAnalysis(current_screenshot, logger=self.logging)
+                table_status, table_message, table_data, _ = ui_web_agent.extract_table_data(table_of)
+
+                if "no record" in table_message:
+                    return unique_records
+
                 self.ui_action.top_of_list()
                 self.ui_action.action(['down'] * 7)
                 self.ui_action.sleep(self.wait_for["default"])
@@ -1461,7 +1470,7 @@ class KrollUploadPrescription:
                     if similarity >= 0.99:
                         break
 
-                self.ui_action.top_of_list()
+                self.ui_action.top_of_list(len(unique_records)+2)
                 self.logging.info(f"Alternative Drugs Count: {len(unique_records)}")
 
                 return unique_records
@@ -1666,26 +1675,31 @@ class KrollUploadPrescription:
                             }
 
                         d_status = re.sub(r"\s+", " ", record.get("Status", ""))
+
                         if not d_status:
                             d_rc_status = "blank"
                         else:
-                            rx_status_similarity = [{
-                                pob_status: self._words_similarity(
-                                        pob_status, d_status, "Status", "partial"
-                                    )
-                                } for pob_status in self.patient_profile_drug_status
-                            ]
-                            self.logging.info(f"Status Similarities: {rx_status_similarity}")
-                            closet_status, sim_score = max(
-                                ((k, v) for d in rx_status_similarity for k, v in d.items()),
-                                key=lambda x: x[1]
-                            )
-                            self.logging.info(f"Found Status: {closet_status} ({sim_score})")
 
-                            if sim_score > 0.3:
-                                d_rc_status = closet_status
-                            else:
-                                d_rc_status = "other"
+                            d_rc_status = "other"
+                            copied_score = self._words_similarity(
+                                "copied", d_status, "Status", "partial"
+                            )
+                            if copied_score < 0.95:
+                                rx_status_similarity = [{
+                                    pob_status: self._words_similarity(
+                                            pob_status, d_status, "Status"
+                                        )
+                                    } for pob_status in self.patient_profile_drug_status
+                                ]
+                                self.logging.info(f"Status Similarities: {rx_status_similarity}")
+                                closet_status, sim_score = max(
+                                    ((k, v) for d in rx_status_similarity for k, v in d.items()),
+                                    key=lambda x: x[1]
+                                )
+                                self.logging.info(f"Found Status: {closet_status} ({sim_score})")
+
+                                if sim_score > 0.3:
+                                    d_rc_status = closet_status
 
                         rx_row = {
                             "Status": d_status,
@@ -1742,16 +1756,16 @@ class KrollUploadPrescription:
                             for uq_rx_form in unique_forms
                         ]
                         self.logging.info(f"Unique Forms Similarities: {rxs_forms_similarity}")
-                        closet_form, sim_score = max(
-                            ((k, v) for d in rxs_forms_similarity for k, v in d.items()),
-                            key=lambda x: x[1]
-                        )
-                        self.logging.info(f"Proceeding with Form: {closet_form} ({sim_score})")
+                        max_score = max(score for d in rxs_forms_similarity for score in d.values())
+                        top_forms = {form for d in rxs_forms_similarity for form, score in d.items() if
+                                     score == max_score}
+                        self.logging.info(
+                            f"Proceeding with Form(s): {', '.join(sorted(top_forms))} (score={max_score})")
 
-                        search_list = search_list[search_list["Form"] == closet_form]
-                        self.logging.info(f"# of Drugs to search after filter using form: {search_list.shape[0]}")
+                        search_list = search_list[search_list["Form"].isin(top_forms)]
+                        self.logging.info(f"# of Drugs to search after form filter: {search_list.shape[0]}")
 
-                        if sim_score > 0.5:     # 0.5
+                        if max_score > 0.5:     # 0.5
                             # filter using rx-name against drug name
                             if not (filtered_with_strength or self.copy_over_without_strength):
                                 rx_name += f" {rx_data.get("Strength", "").replace(" ", "")}"
@@ -1769,13 +1783,13 @@ class KrollUploadPrescription:
                             ]
 
                             self.logging.info(f"Unique {col_name} Similarities: {rxs_generics_similarity}")
-                            closet_drug_name, sim_score = max(
-                                ((k, v) for d in rxs_generics_similarity for k, v in d.items()),
-                                key=lambda x: x[1]
-                            )
-                            self.logging.info(f"Most Similar {col_name}: {closet_drug_name} ({sim_score})")
+                            max_score = max(score for d in rxs_generics_similarity for score in d.values())
+                            top_names = {name for d in rxs_generics_similarity for name, score in d.items() if
+                                         score == max_score}
+                            self.logging.info(
+                                f"Most Similar {col_name}(s): {', '.join(sorted(top_names))} ({max_score})")
 
-                            if sim_score < 0.7 and filtered_with == "generic":
+                            if max_score < 0.7 and filtered_with == "generic":
                                 filtered_with = "brand"
                                 self.logging.info(f"Comparing `{rx_name}` against BrandName column.")
 
@@ -1790,15 +1804,16 @@ class KrollUploadPrescription:
                                 ]
 
                                 self.logging.info(f"Unique {col_name} Similarities: {rxs_generics_similarity}")
-                                closet_drug_name, sim_score = max(
-                                    ((k, v) for d in rxs_generics_similarity for k, v in d.items()),
-                                    key=lambda x: x[1]
-                                )
-                                self.logging.info(f"Most Similar {col_name}: {closet_drug_name} ({sim_score})")
+                                max_score = max(score for d in rxs_generics_similarity for score in d.values())
+                                top_names = {name for d in rxs_generics_similarity for name, score in d.items() if
+                                             score == max_score}
+
+                                self.logging.info(
+                                    f"Most Similar {col_name}(s): {', '.join(sorted(top_names))} ({max_score})")
 
                             # copy over most similar drug only if similarity greater then 70%
-                            if sim_score > 0.7:     # 0.7
-                                search_list = search_list[search_list[col_name] == closet_drug_name]
+                            if max_score > 0.7:     # 0.7
+                                search_list = search_list[search_list[col_name].isin(top_names)]
                                 self.logging.info(
                                     f"# of Drugs to search after filter using drug name: {search_list.shape[0]}"
                                 )
@@ -1827,13 +1842,14 @@ class KrollUploadPrescription:
                                         for uq_rx_strength in unique_strengths
                                     ]
                                     self.logging.info(f"Unique Strength Similarities: {rxs_strength_similarity}")
-                                    closet_strength, sim_score = max(
-                                        ((k, v) for d in rxs_strength_similarity for k, v in d.items()),
-                                        key=lambda x: x[1]
-                                    )
-                                    self.logging.info(f"Most Similar Strength: {closet_strength} ({sim_score})")
+                                    max_score = max(score for d in rxs_strength_similarity for score in d.values())
+                                    top_strengths = {strength for d in rxs_strength_similarity for strength, score in
+                                                     d.items() if score == max_score}
 
-                                    valid_drugs_df = valid_drugs_df[valid_drugs_df["Strength"] == closet_strength]
+                                    self.logging.info(
+                                        f"Most Similar Strength(s): {', '.join(sorted(top_strengths))} ({max_score})")
+
+                                    valid_drugs_df = valid_drugs_df[valid_drugs_df["Strength"].isin(top_strengths)]
                                     self.logging.info(
                                         f"# of Drugs to search after filter using strength: {valid_drugs_df.shape[0]}"
                                     )
@@ -1858,12 +1874,13 @@ class KrollUploadPrescription:
                                 self.ui_action.action("y")
 
                             else:
-                                msg = (f"Didn't copy over, closet {filtered_with} found ({format(sim_score, ".2f")}): "
-                                       f"{closet_drug_name}")
+                                msg = (f"Didn't copy over, closet {filtered_with} found ({format(max_score, ".2f")}): "
+                                       f"{', '.join(sorted(top_names))}")
                                 self.logging.info(msg)
                                 self.rx_comment += f" {msg};"
                         else:
-                            self.rx_comment += f" Closet form found {closet_form}({sim_score}) for {asked_form};"
+                            self.rx_comment += (f" Closet form found {', '.join(sorted(top_forms))}({max_score}) "
+                                                f"for {asked_form};")
                     else:
                         tag = "combination" if asked_combination_drug else "non-combination"
                         self.rx_comment += f" Didn't find any {tag} drugs, matching to {rx_name},{rx_strength};"
@@ -2409,6 +2426,10 @@ class KrollUploadPrescription:
         """
         if not text:
             return ""
+
+        if isinstance(text, str) and '-' not in text:
+            parts = [p.strip() for p in text.split('-')]
+            text = max(parts, key=len)
 
         # 1) Normalize casing and spaces
         t = " ".join(text.upper().strip().split())
