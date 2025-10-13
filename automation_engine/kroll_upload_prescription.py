@@ -900,16 +900,17 @@ class KrollUploadPrescription:
             existed_rx_strength = existed_drug_info["strength"]
             rx_strength = rx_data.get("Strength", "").replace(" ", "").lower()
             rx_strength = rx_strength.replace("-", "/")
-            check_similarities = {
-                "strength": [existed_rx_strength, rx_strength],
-            }
             self.logging.info(
                 f"Check Strength Similarity: [copy_over_strength {existed_rx_strength} | asked_strength {rx_strength}]"
             )
-            similarities = drug_forms.group_similarity(check_similarities)
-            self.logging.info(f"API Similarities: {similarities}")
-            # strength_similarity = self._words_similarity(existed_rx_strength, rx_strength, "Strength")
-            similar_strength = True if similarities.scores.get("strength", 0.0) > 0.9 else False
+            # check_similarities = {
+            #     "strength": [existed_rx_strength, rx_strength],
+            # }
+            # similarities = drug_forms.group_similarity(check_similarities)
+            # self.logging.info(f"API Similarities: {similarities}")
+            # similar_strength = True if similarities.scores.get("strength", 0.0) > 0.9 else False
+            strength_similarity = self._words_similarity(existed_rx_strength, rx_strength, "Strength")
+            similar_strength = True if strength_similarity > 0.9 else False
 
             # drug change required because strength or form is different
             if similar_strength:
@@ -1162,9 +1163,43 @@ class KrollUploadPrescription:
 
             if records_available:
 
+                def merge_form_with_next(df: pd.DataFrame, form_col: str = "Form") -> pd.DataFrame:
+                    """
+                    If the column immediately after `form_col` has no header (''/NaN/'Unnamed: x'),
+                    merge its values into `form_col` and drop that empty column.
+                    """
+                    cols = list(df.columns)
+                    if form_col not in cols:
+                        return df  # nothing to do
+
+                    i = cols.index(form_col)
+                    if i + 1 >= len(cols):
+                        return df  # no next column
+
+                    next_name = cols[i + 1]
+                    is_empty_name = (
+                            pd.isna(next_name)
+                            or str(next_name).strip() == ""
+                            or str(next_name).lower().startswith("unnamed")
+                    )
+
+                    if is_empty_name:
+                        left = df[form_col].fillna("").astype(str)
+                        right = df[next_name].fillna("").astype(str)
+                        # join, collapse repeated spaces, and trim
+                        df[form_col] = (left + right).str.replace(r"\s+", " ", regex=True).str.strip()
+                        df = df.drop(columns=[next_name])
+
+                    return df
+
                 screenshot = self.ui_action.screenshot()
                 ui_web_agent = UIAnalysis(screenshot, logger=self.logging)
-                table_status, _, table_data, _ = ui_web_agent.extract_table_data(table_of)
+                table_status, _, _, table_df = ui_web_agent.extract_table_data(table_of)
+
+                table_data_df = merge_form_with_next(table_df)
+                self.logging.info(f"Clean Drug Table: \n{table_data_df.to_markdown()}")
+
+                table_data = table_data_df.T.to_dict()
 
                 if table_status == "failed":
                     self.response_message = ("Please check the columns in the drug search list. "
@@ -1197,22 +1232,29 @@ class KrollUploadPrescription:
                         drug_db = pharmacy_drugs.get_by_din(self.pharmacy_id, din)
                         drug_db = drug_db[0] if drug_db else {}
                         if drug_db:
-                            if len(drug_db["form"]) <= 3:
-                                result = drug_forms.resolve_drug_form(drug_db["form"])
-                                rx_form, form_score = result.standard_form, result.score
-                                self.logging.info(
-                                    f"Found Standard Form: `{rx_form}` ({form_score}) for `{record["Form"]}`"
-                                )
-                                drug_db["form"] = rx_form
-
                             self.logging.info(f"Found DB info using {din}: {drug_db}")
+
+                            rc_strength = table_data[key]["Strength"]
+                            if not rc_strength:
+                                rc_strength = drug_db.get("strength", "")
+
+                            rc_form = table_data[key]["Form"]
+                            if not rc_form:
+                                rc_form = drug_db.get("form", "")
+
+                            if len(rc_form) <= 3:
+                                result = drug_forms.resolve_drug_form(rc_form)
+                                rc_form, form_score = result.standard_form, result.score
+                                self.logging.info(
+                                    f"Found Standard Form: `{rc_form}` ({form_score}) for `{record["Form"]}`"
+                                )
 
                             rx_row = {
                                 "DIN": din,
                                 "GenericName": drug_db.get("generic_name", ""),
                                 "BrandName": drug_db.get("brand_name", ""),
-                                "Strength": drug_db.get("strength", ""),
-                                "Form": drug_db.get("form", ""),
+                                "Strength": rc_strength,
+                                "Form": rc_form,
                                 "Route": drug_db.get("route", ""),
                                 "Pack Size": record["Pack Size"],
                                 "OnHand": record["On Hand"],
@@ -2475,11 +2517,12 @@ class KrollUploadPrescription:
         word1 = re.sub(r"\s+", " ", str(word1).lower().strip())
         word2 = re.sub(r"\s+", " ", str(word2).lower().strip())
 
-        if method == "full":
-            similarity_score = fuzz.ratio(word1, word2)
-        else:
-            similarity_score = fuzz.partial_ratio(word1, word2) / 100
-            similarity_score *= 0.95
+        # if method == "full":
+        #     similarity_score = fuzz.ratio(word1, word2)
+        # else:
+        #     similarity_score = fuzz.partial_ratio(word1, word2) / 100
+        #     similarity_score *= 0.95
+        similarity_score = fuzz.partial_token_sort_ratio(word1, word2) / 100
 
         self.logging.info(f"{operation} Similarity: {similarity_score} ({word1} || {word2})")
 
