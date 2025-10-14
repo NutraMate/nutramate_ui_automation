@@ -1330,7 +1330,7 @@ class KrollUploadPrescription:
                             rxs_forms_similarity = [
                                 {
                                     uq_rx_form: self._words_similarity(
-                                        uq_rx_form, asked_form, "Form", "partial")
+                                        uq_rx_form, asked_form, "Form")
                                 } for uq_rx_form in unique_forms
                             ]
                             self.logging.info(f"Unique Forms Similarities: {rxs_forms_similarity}")
@@ -1347,11 +1347,9 @@ class KrollUploadPrescription:
                             if not substitution_allowed and searched_with == "brand":
                                 col_name = "BrandName"
                                 asked_name = new_rx["brand_name"]
-                                method = "full"
                             else:
                                 col_name = "GenericName"
                                 asked_name = new_rx["generic_name"]
-                                method = "partial"
 
                             search_list[col_name] = search_list[col_name].str.lower()
                             unique_drug_names = search_list[col_name].unique()
@@ -1359,7 +1357,7 @@ class KrollUploadPrescription:
                             rxs_names_similarity = [
                                 {
                                     uq_drug_name: self._words_similarity(
-                                        uq_drug_name, asked_name, col_name, method
+                                        uq_drug_name, asked_name, col_name
                                     )
                                 } for uq_drug_name in unique_drug_names
                             ]
@@ -1724,7 +1722,7 @@ class KrollUploadPrescription:
 
                             d_rc_status = "other"
                             copied_score = self._words_similarity(
-                                "copied", d_status, "Status", "partial"
+                                "copied", d_status, "Status"
                             )
                             if copied_score < 0.95:
                                 rx_status_similarity = [{
@@ -1794,7 +1792,7 @@ class KrollUploadPrescription:
                         asked_form = rx_data.get("Form", "")
                         unique_forms = search_list["Form"].unique()
                         rxs_forms_similarity = [
-                            {uq_rx_form: self._words_similarity(uq_rx_form, asked_form, "Form", "partial")}
+                            {uq_rx_form: self._words_similarity(uq_rx_form, asked_form, "Form")}
                             for uq_rx_form in unique_forms
                         ]
                         self.logging.info(f"Unique Forms Similarities: {rxs_forms_similarity}")
@@ -1819,7 +1817,7 @@ class KrollUploadPrescription:
                             rxs_generics_similarity = [
                                 {
                                     uq_drug_name: self._words_similarity(
-                                        uq_drug_name, rx_name, filtered_with.upper(), method
+                                        uq_drug_name, rx_name, filtered_with.upper()
                                     )
                                 } for uq_drug_name in unique_drug_names
                             ]
@@ -1840,7 +1838,7 @@ class KrollUploadPrescription:
                                 rxs_generics_similarity = [
                                     {
                                         uq_drug_name: self._words_similarity(
-                                            uq_drug_name, rx_name, filtered_with.upper(), method
+                                            uq_drug_name, rx_name, filtered_with.upper()
                                         )
                                     } for uq_drug_name in unique_drug_names
                                 ]
@@ -2513,17 +2511,11 @@ class KrollUploadPrescription:
 
         return records
 
-    def _words_similarity(self, word1: str, word2: str, operation: str, method: str = "full") -> float:
+    def _words_similarity(self, word1: str, word2: str, operation: str) -> float:
         word1 = re.sub(r"\s+", " ", str(word1).lower().strip())
         word2 = re.sub(r"\s+", " ", str(word2).lower().strip())
 
-        # if method == "full":
-        #     similarity_score = fuzz.ratio(word1, word2)
-        # else:
-        #     similarity_score = fuzz.partial_ratio(word1, word2) / 100
-        #     similarity_score *= 0.95
-        similarity_score = fuzz.partial_token_sort_ratio(word1, word2) / 100
-
+        similarity_score = float(fuzz.token_sort_ratio(word1, word2)) / 100.0
         self.logging.info(f"{operation} Similarity: {similarity_score} ({word1} || {word2})")
 
         return similarity_score
