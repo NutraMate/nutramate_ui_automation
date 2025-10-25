@@ -14,7 +14,6 @@ import requests
 import traceback
 import pyperclip
 import tomllib
-import string
 
 import numpy as np
 import pandas as pd
@@ -30,7 +29,7 @@ from .ui_actions import UIAction
 from .ui_analysis import UIAnalysis
 from .win_software_controller import WinSoftwareManager
 from .microservices import pharmacy_drugs, drug_forms
-from .drugCombination import classify_fixed_dose_combo
+# from .drugCombination import classify_fixed_dose_combo
 
 from . import SCRIPT_TITLE, DECRYPT_ENDPOINT
 
@@ -667,7 +666,7 @@ class KrollUploadPrescription:
                 cx = int(x + w / 2)
                 cy = int(y + h / 2)
 
-                prescription_added = self._write_prescription_path(cx, cy)
+                prescription_added = self._write_prescription_path()
 
                 if prescription_added:
                     # Get number of meds per page
@@ -718,7 +717,7 @@ class KrollUploadPrescription:
                                  "Please try again, and if the issue persists, contact support.")
         return False
 
-    def _write_prescription_path(self, cx, cy):
+    def _write_prescription_path(self):
 
         def _pres_attached_status():
             for _ in range(self.default_retry):
@@ -1812,7 +1811,7 @@ class KrollUploadPrescription:
 
                             col_name = "BrandName" if filtered_with == "brand" else "GenericName"
                             unique_drug_names = search_list[col_name].unique()
-                            method = "full" if asked_combination_drug else "partial"
+                            # method = "full" if asked_combination_drug else "partial"
 
                             rxs_generics_similarity = [
                                 {
