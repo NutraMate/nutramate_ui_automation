@@ -14,6 +14,7 @@ import requests
 import traceback
 import pyperclip
 import tomllib
+import string
 
 import numpy as np
 import pandas as pd
@@ -1242,12 +1243,11 @@ class KrollUploadPrescription:
                             if not rc_form:
                                 rc_form = drug_db.get("form", "")
 
-                            if len(rc_form) <= 3:
-                                result = drug_forms.resolve_drug_form(rc_form)
-                                rc_form, form_score = result.standard_form, result.score
-                                self.logging.info(
-                                    f"Found Standard Form: `{rc_form}` ({form_score}) for `{record["Form"]}`"
-                                )
+                            result = drug_forms.resolve_drug_form(rc_form)
+                            rc_form, form_score = result.standard_form, result.score
+                            self.logging.info(
+                                f"Found Standard Form: `{rc_form}` ({form_score}) for `{record["Form"]}`"
+                            )
 
                             rx_row = {
                                 "DIN": din,
@@ -1616,7 +1616,7 @@ class KrollUploadPrescription:
                     similarity = equal_pixels.mean()
                     self.logging.info(f"Screens Similarity: {similarity}")
 
-                    if round(similarity, 2) == round(last_similarity, 2):
+                    if round(similarity, 3) == round(last_similarity, 3):
                         break
 
                     last_similarity = copy.copy(similarity)
@@ -2515,7 +2515,7 @@ class KrollUploadPrescription:
         word1 = re.sub(r"\s+", " ", str(word1).lower().strip())
         word2 = re.sub(r"\s+", " ", str(word2).lower().strip())
 
-        similarity_score = float(fuzz.token_sort_ratio(word1, word2)) / 100.0
+        similarity_score = float(fuzz.token_set_ratio(word1, word2)) / 100.0
         self.logging.info(f"{operation} Similarity: {similarity_score} ({word1} || {word2})")
 
         return similarity_score
