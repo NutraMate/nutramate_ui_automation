@@ -886,11 +886,11 @@ class KrollUploadPrescription:
                 self.response_message = f"Unable to find a drug with DIN {existed_drug_din} in the database."
                 return False, pack_size, change_drug
 
-            if self.keep_updating_drugs or len(existed_drug_info.get("form", "")) <= 3:
-                update_drug_info = self._get_drug_profile_data()
-                if not update_drug_info:
-                    return False, pack_size, change_drug
-                self.logging.info(f"Updated drug database since strength missing")
+            # if self.keep_updating_drugs or len(existed_drug_info.get("form", "")) <= 3:
+            #     update_drug_info = self._get_drug_profile_data()
+            #     if not update_drug_info:
+            #         return False, pack_size, change_drug
+            #     self.logging.info(f"Updated drug database since strength missing")
 
             din_search_list = pharmacy_drugs.get_by_din(self.pharmacy_id, existed_drug_din)
             existed_drug_info = din_search_list[0]
@@ -1586,7 +1586,7 @@ class KrollUploadPrescription:
             def _get_patient_filtered_rxs(rx_search) -> tuple[bool, dict]:
                 self.ui_action.sleep(self.wait_for["default"])
                 last_screenshot = self.ui_action.screenshot()
-                last_similarity = float(1.0)
+                last_similarity = float(-1.0)
 
                 self.ui_action.shift_hotkey("f3")
                 self.ui_action.alt_hotkey("o")
