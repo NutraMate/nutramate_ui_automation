@@ -19,6 +19,7 @@ import numpy as np
 import pandas as pd
 
 from pathlib import Path
+from statistics import median
 from datetime import datetime
 from contextlib import ExitStack
 from rapidfuzz import process, fuzz
@@ -168,11 +169,16 @@ class KrollUploadPrescription:
             self.logging.info(f"Rx Count: {rx_count}")
 
             def get_current_rx():
-                search_for_ = ["rx is"]
+                search_for_ = ["refused", "rx is"]
                 result = self._find_words_positions(search_for_, right_node=1)
 
+                refused = False
                 value_text = ""
                 for r_word in result:
+                    if r_word["word"] == "refused" and len(r_word["positions"]):
+                        refused = True
+                        break
+
                     if r_word["word"] == "rx is" and len(r_word["positions"]):
                         first_word = r_word["positions"][0]
                         first_value = first_word["pos_details"]
@@ -187,14 +193,23 @@ class KrollUploadPrescription:
                 value_text = value_text.lower().split("page")[0]
                 current_rx = next((c for c in value_text if c.isdigit()), None)
                 self.logging.info(f"Current Rx: {value_text} --- {current_rx}")
+                self.logging.info(f"Refused: {refused}")
 
-                return current_rx
+                return current_rx, refused
 
             curr_rx = None
             for _ in range(self.default_retry):
-                curr_rx = get_current_rx()
+                curr_rx, pres_processed = get_current_rx()
+                if pres_processed:
+                    self.response_message = ("Prescription already processed — Rx automatically filled by Kroll. "
+                                             "Skipping this prescription.")
+                    return self._return_response(return_type="info")
+
                 if curr_rx:
                     break
+
+                self.ui_action.action("tab")
+                self.ui_action.sleep(1)
 
             if not curr_rx:
                 self.response_message = ("Unable to find the current prescription number. "
@@ -809,6 +824,7 @@ class KrollUploadPrescription:
         if not sub_step_status:
             return False
         self.logging.info(f"Existed RX: {existed_rx}")
+        exit()
 
         # check for RX already copied
         search_for = ["a refill/copy to new todo item already exists for this rx"]
@@ -1111,8 +1127,8 @@ class KrollUploadPrescription:
             rx_search = new_drug_db.get("din", "")
         else:
             rx_status = rx_data.get("Status", "Not-Found")
-            if rx_status != "Active":
-                rx_name = self._first_word(rx_name)
+            # if rx_status != "Active":
+            rx_name = self._first_word(rx_name)
 
             rx_search = f"{rx_name},{rx_strength}" if rx_strength else rx_name
 
@@ -1231,43 +1247,59 @@ class KrollUploadPrescription:
 
                         drug_db = pharmacy_drugs.get_by_din(self.pharmacy_id, din)
                         drug_db = drug_db[0] if drug_db else {}
+
+                        rc_strength = table_data[key]["Strength"]
+
+                        rc_form = table_data[key]["Form"]
+                        if not rc_form:
+                            rc_form = drug_db.get("form", "")
+
+                        result = drug_forms.resolve_drug_form(rc_form)
+                        rc_form, form_score = result.standard_form, result.score
+                        self.logging.info(
+                            f"Found Standard Form: `{rc_form}` ({form_score}) for `{record["Form"]}`"
+                        )
+
+                        drug_route = drug_db.get("route", "")
+
                         if drug_db:
                             self.logging.info(f"Found DB info using {din}: {drug_db}")
 
-                            rc_strength = table_data[key]["Strength"]
                             if not rc_strength:
                                 rc_strength = drug_db.get("strength", "")
 
-                            rc_form = table_data[key]["Form"]
-                            if not rc_form:
-                                rc_form = drug_db.get("form", "")
-
-                            result = drug_forms.resolve_drug_form(rc_form)
-                            rc_form, form_score = result.standard_form, result.score
-                            self.logging.info(
-                                f"Found Standard Form: `{rc_form}` ({form_score}) for `{record["Form"]}`"
-                            )
-
-                            rx_row = {
-                                "DIN": din,
-                                "GenericName": drug_db.get("generic_name", ""),
-                                "BrandName": drug_db.get("brand_name", ""),
-                                "Strength": rc_strength,
-                                "Form": rc_form,
-                                "Route": drug_db.get("route", ""),
-                                "Pack Size": record["Pack Size"],
-                                "OnHand": record["On Hand"],
-                                "Active": drug_db.get("is_active", False),
-                            }
-
-                            rx_row["CombinationDrug"] = self.is_combination_drug(
-                                rx_row["GenericName"], rx_row["Strength"]
-                            )
-
-                            records.append(rx_row)
+                            drug_generic = drug_db.get("generic_name", "")
+                            drug_brand = drug_db.get("brand_name", "")
                         else:
                             missing_dins.append(din)
                             self.logging.info(f"Not-Found DB info using {din}")
+
+                            drug_db = pharmacy_drugs.search_by_generic(self.pharmacy_id, record["GenericName"])
+                            drug_db = drug_db[0] if drug_db else {}
+                            drug_generic = drug_db.get("generic_name", "")
+                            self.logging.info(f"Found DB info using (Generic) {record["GenericName"]}: {drug_db}")
+
+                            drug_db = pharmacy_drugs.search_by_brand(self.pharmacy_id, record["BrandName"])
+                            drug_db = drug_db[0] if drug_db else {}
+                            drug_brand = drug_db.get("brand_name", "")
+                            self.logging.info(f"Found DB info using (Brand) {record["BrandName"]}: {drug_db}")
+
+                        rx_row = {
+                            "DIN": din,
+                            "GenericName": drug_generic,
+                            "BrandName": drug_brand,
+                            "Strength": rc_strength,
+                            "Form": rc_form,
+                            "Route": drug_route,
+                            "Pack Size": record["Pack Size"],
+                            "OnHand": record["On Hand"],
+                            "Active": True,
+                        }
+
+                        rx_row["CombinationDrug"] = self.is_combination_drug(
+                            rx_row["GenericName"], rx_row["Strength"]
+                        )
+                        records.append(rx_row)
 
                     self.logging.info(f"Drugs List Count: {len(records)}")
                     drugs_df = pd.DataFrame(records)
@@ -1635,17 +1667,14 @@ class KrollUploadPrescription:
             self.logging.info(f"Rx Status: {rx_status}")
 
             # filter patient profile using generic name
-            rx_strength = f"{rx_data["Strength"]}".replace(" ", "")
-            rx_strength = self._first_numeric(rx_strength)
+            # rx_strength = f"{rx_data["Strength"]}".replace(" ", "").replace("-", "/")
+            # rx_strength = self._first_numeric(rx_strength)
+
+            filtered_with_strength = False
 
             filtered_with = "generic"
-            rx_name = f"{rx_data["GenericName"]}"
-            filtered_with_strength = False
-            if rx_status != "Not-Found" and not self.copy_over_without_strength:
-                filtered_with_strength = True
-                filter_rxs_with = f"{rx_name} {rx_strength}"
-            else:
-                filter_rxs_with = self._first_word(rx_name)
+            rx_name = rx_data["GenericName"]
+            filter_rxs_with = self._first_word(rx_name)
 
             patient_rxs_status, patient_rxs = _get_patient_filtered_rxs(filter_rxs_with)
 
@@ -1654,13 +1683,8 @@ class KrollUploadPrescription:
                 self.logging.info(f"No record found using `{filter_rxs_with}` in patient profile.")
 
                 filtered_with = "brand"
-                filtered_with_strength = False
-                rx_name = f"{rx_data["BrandName"]}"
-                if rx_status != "Not-Found" and not self.copy_over_without_strength:
-                    filtered_with_strength = True
-                    filter_rxs_with_brand = f"{rx_name} {rx_strength}"
-                else:
-                    filter_rxs_with_brand = self._first_word(rx_name)
+                rx_name = rx_data["BrandName"]
+                filter_rxs_with_brand = self._first_word(rx_name)
 
                 if filter_rxs_with_brand != filter_rxs_with:
                     patient_rxs_status, patient_rxs = _get_patient_filtered_rxs(filter_rxs_with_brand)
@@ -1723,7 +1747,7 @@ class KrollUploadPrescription:
                             copied_score = self._words_similarity(
                                 "copied", d_status, "Status"
                             )
-                            if copied_score < 0.95:
+                            if copied_score < 0.90 or "copied" not in d_status.lower():
                                 rx_status_similarity = [{
                                     pob_status: self._words_similarity(
                                             pob_status, d_status, "Status"
@@ -1737,7 +1761,7 @@ class KrollUploadPrescription:
                                 )
                                 self.logging.info(f"Found Status: {closet_status} ({sim_score})")
 
-                                if sim_score > 0.3:
+                                if sim_score > 0.6:
                                     d_rc_status = closet_status
 
                         rx_row = {
@@ -1788,7 +1812,7 @@ class KrollUploadPrescription:
 
                     if not search_list.empty:
                         # filter using form
-                        asked_form = rx_data.get("Form", "")
+                        asked_form = rx_data.get("Form", "").split("(")[0]
                         unique_forms = search_list["Form"].unique()
                         rxs_forms_similarity = [
                             {uq_rx_form: self._words_similarity(uq_rx_form, asked_form, "Form")}
@@ -2176,15 +2200,23 @@ class KrollUploadPrescription:
                 break
 
     def _check_records_availabiltiy(self, table_name):
-        search_for_r = ["no records found"]
-        search_result_r = self._find_words_positions(search_for_r)
-
         records_status = True
-        for rc_word in search_result_r:
-            if rc_word["word"] in search_for_r and len(rc_word["positions"]):
-                rc_text = rc_word["positions"][0]["pos_details"]["text"]
-                if "no" in rc_text:
-                    records_status = False
+        search_for_r = ["no records found"]
+
+        for _ in range(self.default_retry):
+            search_result_r = self._find_words_positions(search_for_r)
+
+            records_loaded = True
+            for rc_word in search_result_r:
+                if rc_word["word"] in search_for_r and len(rc_word["positions"]):
+                    rc_text = rc_word["positions"][0]["pos_details"]["text"]
+                    if "no" in rc_text:
+                        records_status = False
+                else:
+                    records_loaded = False
+
+            if records_loaded:
+                break
 
         self.logging.info(f"Record Status {table_name}: {records_status}")
         return records_status
@@ -2452,19 +2484,21 @@ class KrollUploadPrescription:
             yaml.dump(self.automation_flow, yml_file)
             self.logging.info(f"Configuration updated and saved @ {self.flow_config_path}")
 
-    @staticmethod
-    def _first_word(text: str) -> str:
+    def _first_word(self, text: str) -> str:
         """
-        New logic:
+        Updated logic:
           1) Uppercase, trim, and collapse internal spaces.
           2) Split on any non-alpha characters (spaces, punctuation, digits, etc.).
-          3) Compute average token length.
-          4) Return the first token (LHS→RHS) whose length > average length.
+          3) Filter out tokens shorter than 3 characters.
+          4) Compute median token length.
+          5) Return the first token whose length > median length.
              If none, return the first token.
-          5) If full_text=True, return the normalized text instead of a token.
+          6) If full_text=True, return the normalized text instead of a token.
         """
         if not text:
             return ""
+
+        self.logging.info(f"[FirstWord] Raw Text: `{text}`")
 
         if isinstance(text, str) and '-' not in text:
             parts = [p.strip() for p in text.split('-')]
@@ -2475,16 +2509,18 @@ class KrollUploadPrescription:
 
         # 2) Tokenize on non-alpha; filter out empties
         tokens: List[str] = [tok for tok in NONALPHA_SPLIT.split(t) if tok]
+
+        # 3) Filter out tokens shorter than 3 characters
+        tokens = [tok for tok in tokens if len(tok) >= 3]
         if not tokens:
-            return ""
+            return text
 
-        # 3) Average token length
-        avg_len = sum(len(tok) for tok in tokens) / len(tokens)
-        avg_len = avg_len / 2
+        # 4) Median token length
+        med_len = median(len(tok) for tok in tokens)
 
-        # 4) First token with length > average; else first token
+        # 5) First token with length > median; else first token
         for tok in tokens:
-            if len(tok) > avg_len:
+            if len(tok) > med_len:
                 return tok
         return tokens[0]
 
