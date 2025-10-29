@@ -824,7 +824,6 @@ class KrollUploadPrescription:
         if not sub_step_status:
             return False
         self.logging.info(f"Existed RX: {existed_rx}")
-        exit()
 
         # check for RX already copied
         search_for = ["a refill/copy to new todo item already exists for this rx"]
