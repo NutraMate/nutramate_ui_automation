@@ -169,15 +169,25 @@ class KrollUploadPrescription:
             self.logging.info(f"Rx Count: {rx_count}")
 
             def get_current_rx():
-                search_for_ = ["refused", "rx is"]
+                search_for_ = ["okayed", "rx is"]
                 result = self._find_words_positions(search_for_, right_node=1)
 
-                refused = False
+                okayed_pos = []
                 value_text = ""
                 for r_word in result:
-                    if r_word["word"] == "refused" and len(r_word["positions"]):
-                        refused = True
-                        break
+                    if r_word["word"] == "okayed" and len(r_word["positions"]):
+                        self.logging.info(f"Rx's already filled by Kroll")
+
+                        for word in r_word["positions"]:
+                            word = word["pos_details"]
+                            if word["grid"] == 4:
+                                ok_px, ok_py = word["position"]
+                                ok_px += self.element_pos["kroll_window"][0]
+                                ok_py += self.element_pos["kroll_window"][1]
+                                okayed_pos = [ok_px, ok_py]
+
+                                self.logging.info(f"Okayed Position: {okayed_pos}")
+                                break
 
                     if r_word["word"] == "rx is" and len(r_word["positions"]):
                         first_word = r_word["positions"][0]
@@ -188,33 +198,21 @@ class KrollUploadPrescription:
                             if len(first_word["right_node"]["position"]):
                                 value_text += f" {first_word["right_node"]["text"]}"
 
-                        break
-
                 value_text = value_text.lower().split("page")[0]
                 current_rx = next((c for c in value_text if c.isdigit()), None)
                 self.logging.info(f"Current Rx: {value_text} --- {current_rx}")
-                self.logging.info(f"Refused: {refused}")
 
-                return current_rx, refused
+                return current_rx, okayed_pos
 
             curr_rx = None
+            prefilled = None
             for _ in range(self.default_retry):
-                curr_rx, pres_processed = get_current_rx()
-                if pres_processed:
-                    self.response_message = ("Prescription already processed — Rx automatically filled by Kroll. "
-                                             "Skipping this prescription.")
-                    return self._return_response(return_type="info")
-
+                curr_rx, prefilled = get_current_rx()
                 if curr_rx:
                     break
 
                 self.ui_action.action("tab")
                 self.ui_action.sleep(1)
-
-            if not curr_rx:
-                self.response_message = ("Unable to find the current prescription number. "
-                                         "Please retry, and if the issue persists, contact support.")
-                return self._return_response(return_type="error")
 
             for drug_ix in range(0, len(self.pr_data["Medicine-Details"])):
                 drug_key = f"drug_{drug_ix + 1}"
@@ -223,6 +221,11 @@ class KrollUploadPrescription:
                     drug_flow_format["index"] = drug_ix
                     drug_flow_format["status"] = False
                     self.automation_flow["step_5"][drug_key] = drug_flow_format
+
+            if not curr_rx:
+                self.response_message = ("Unable to find the current prescription number. "
+                                         "Please retry, and if the issue persists, contact support.")
+                return self._return_response(return_type="error")
 
             for drug_idx in range(int(curr_rx), int(rx_count)+1):
                 drug_key = f"drug_{drug_idx}"
@@ -233,17 +236,37 @@ class KrollUploadPrescription:
                 self.logging.info(f"Step 5: Selecting drug: {drug_data['BrandName']}")
 
                 if not step5_details["status"]:
-                    drug_updated = getattr(self, step5_details["action"], None)
-                    if not drug_updated(drug_data):
-                        return self._return_response(return_type="error")
-                    step5_details["status"] = True
+                    if prefilled:
+                        ok_x, ok_y = prefilled
+                        self.ui_action.click_at(ok_x, ok_y)
+
+                        if drug_idx == len(rx_count) + 1:
+                            break
+
+                        next_drug_loaded = False
+                        for _ in range(self.default_retry):
+                            curr_rx, _ = get_current_rx()
+                            if int(curr_rx) == int(drug_idx + 1):
+                                next_drug_loaded = True
+                                break
+
+                        self.logging.info(f"Drug #{drug_idx + 1} Loaded.")
+
+                        if next_drug_loaded:
+                            continue
+                    else:
+                        drug_updated = getattr(self, step5_details["action"], None)
+                        if not drug_updated(drug_data):
+                            return self._return_response(return_type="error")
+
+                step5_details["status"] = True
                 self.logging.info(f"Step 5 completed successfully: Selected Drug -> {drug_data}.")
                 del step5_details
             self.automation_flow["process_last_step"] = "selected-drugs"
 
             # Step 6: Start Adjudication process
             self.ui_action.sleep(self.wait_for["before_adjudication"])
-            if self.element_pos["adjudication_button"]:
+            if False:   # self.element_pos["adjudication_button"]:
                 px, py = self.element_pos["adjudication_button"]
                 self.ui_action.click_at(px, py)
             else:
@@ -1321,120 +1344,120 @@ class KrollUploadPrescription:
 
                         search_list = drugs_df[drugs_df["CombinationDrug"] == asked_combination_drug].copy()
                         self.logging.info(f"# of Drugs to search: {search_list.shape[0]}")
+                        if search_list.empty:
+                            search_list = drugs_df.copy()
+                            self.logging.info(f"# of Drugs to search: {search_list.shape[0]}")
 
-                        if not search_list.empty:
-                            # filter using strength
-                            search_list["Strength"] = search_list["Strength"].str.lower()
-                            unique_strengths = search_list["Strength"].unique()
-                            rxs_strength_similarity = [{
-                                    uq_rx_strength: self._words_similarity(
-                                        uq_rx_strength, asked_strength, "Strength"
-                                    )
-                                } for uq_rx_strength in unique_strengths
-                            ]
-                            self.logging.info(f"Strength Similarities: {rxs_strength_similarity}")
-                            max_score = max(score for d in rxs_strength_similarity for score in d.values())
-                            top_strengths = {strength for d in rxs_strength_similarity for strength, score in d.items()
-                                             if score == max_score}
+                        # filter using strength
+                        search_list["Strength"] = search_list["Strength"].str.lower()
+                        unique_strengths = search_list["Strength"].unique()
+                        rxs_strength_similarity = [{
+                                uq_rx_strength: self._words_similarity(
+                                    uq_rx_strength, asked_strength, "Strength"
+                                )
+                            } for uq_rx_strength in unique_strengths
+                        ]
+                        self.logging.info(f"Strength Similarities: {rxs_strength_similarity}")
+                        max_score = max(score for d in rxs_strength_similarity for score in d.values())
+                        top_strengths = {strength for d in rxs_strength_similarity for strength, score in d.items()
+                                         if score == max_score}
 
-                            self.logging.info(
-                                f"Proceeding with Strength(s): {', '.join(sorted(top_strengths))} ({max_score})")
+                        self.logging.info(
+                            f"Proceeding with Strength(s): {', '.join(sorted(top_strengths))} ({max_score})")
 
-                            search_list = search_list[search_list["Strength"].isin(top_strengths)]
-                            self.logging.info(
-                                f"# of Drugs to search after filter using strength: {search_list.shape[0]}")
+                        search_list = search_list[search_list["Strength"].isin(top_strengths)]
+                        self.logging.info(
+                            f"# of Drugs to search after filter using strength: {search_list.shape[0]}")
 
-                            # filter using forms
-                            def form_key(fs: str) -> str:
-                                fs = str(fs or '')
-                                if self.form_length_in_drug_search.lower() == "full":
-                                    return fs.strip().lower()
+                        # filter using forms
+                        def form_key(fs: str) -> str:
+                            fs = str(fs or '')
+                            if self.form_length_in_drug_search.lower() == "full":
+                                return fs.strip().lower()
 
-                                # short form: take initial letters only (handles things like "TAB (Tablet)")
-                                m = re.match(r'[A-Za-z]+', fs)
-                                return (m.group(0) if m else fs.strip()).lower()
+                            # short form: take initial letters only (handles things like "TAB (Tablet)")
+                            m = re.match(r'[A-Za-z]+', fs)
+                            return (m.group(0) if m else fs.strip()).lower()
 
-                            asked_form = new_rx.get("form")
-                            search_list["Form"] = search_list["Form"].apply(lambda x: form_key(x))
-                            unique_forms = search_list["Form"].unique()
-                            rxs_forms_similarity = [
-                                {
-                                    uq_rx_form: self._words_similarity(
-                                        uq_rx_form, asked_form, "Form")
-                                } for uq_rx_form in unique_forms
-                            ]
-                            self.logging.info(f"Unique Forms Similarities: {rxs_forms_similarity}")
-                            max_score = max(score for d in rxs_forms_similarity for score in d.values())
-                            top_forms = {form for d in rxs_forms_similarity for form, score in d.items() if
-                                         score == max_score}
+                        asked_form = new_rx.get("form")
+                        search_list["Form"] = search_list["Form"].apply(lambda x: form_key(x))
+                        unique_forms = search_list["Form"].unique()
+                        rxs_forms_similarity = [
+                            {
+                                uq_rx_form: self._words_similarity(
+                                    uq_rx_form, asked_form, "Form")
+                            } for uq_rx_form in unique_forms
+                        ]
+                        self.logging.info(f"Unique Forms Similarities: {rxs_forms_similarity}")
+                        max_score = max(score for d in rxs_forms_similarity for score in d.values())
+                        top_forms = {form for d in rxs_forms_similarity for form, score in d.items() if
+                                     score == max_score}
 
-                            self.logging.info(f"Proceeding with Form(s): {', '.join(sorted(top_forms))} ({max_score})")
+                        self.logging.info(f"Proceeding with Form(s): {', '.join(sorted(top_forms))} ({max_score})")
 
-                            search_list = search_list[search_list["Form"].isin(top_forms)]
-                            self.logging.info(f"# of Drugs to search after filter using form: {search_list.shape[0]}")
+                        search_list = search_list[search_list["Form"].isin(top_forms)]
+                        self.logging.info(f"# of Drugs to search after filter using form: {search_list.shape[0]}")
 
-                            # filter using drug name
-                            if not substitution_allowed and searched_with == "brand":
-                                col_name = "BrandName"
-                                asked_name = new_rx["brand_name"]
-                            else:
-                                col_name = "GenericName"
-                                asked_name = new_rx["generic_name"]
-
-                            search_list[col_name] = search_list[col_name].str.lower()
-                            unique_drug_names = search_list[col_name].unique()
-
-                            rxs_names_similarity = [
-                                {
-                                    uq_drug_name: self._words_similarity(
-                                        uq_drug_name, asked_name, col_name
-                                    )
-                                } for uq_drug_name in unique_drug_names
-                            ]
-                            self.logging.info(f"Unique {col_name} Similarities: {rxs_names_similarity}")
-                            max_score = max(score for d in rxs_names_similarity for score in d.values())
-                            top_names = {name for d in rxs_names_similarity for name, score in d.items() if
-                                         score == max_score}
-
-                            self.logging.info(
-                                f"Most Similar {col_name}(s): {', '.join(sorted(top_names))} ({max_score})")
-
-                            search_list = search_list[search_list[col_name].isin(top_names)]
-                            self.logging.info(
-                                f"# of Drugs to search after {col_name} filter: {search_list.shape[0]}\n"
-                                f"{search_list.to_markdown()}"
-                            )
-
-                            # select drug with maximum on hand
-                            # Clean and convert OnHand column
-                            search_list["OnHand"] = (
-                                search_list["OnHand"]
-                                .astype(str)
-                                .str.replace(",", "", regex=False)
-                                .str.strip()
-                            )
-
-                            search_list["OnHand"] = pd.to_numeric(search_list["OnHand"], errors="coerce").fillna(0)
-
-                            selected_drug = search_list.loc[search_list["OnHand"].idxmax()].to_dict()
-                            self.logging.info(f"Final Selected Drug: {selected_drug}")
-
-                            row_num = 0
-                            din_key = "DIN"
-                            pack_key = "Pack Size"
-                            for rc_idx, key in enumerate(table_data):
-                                rc = table_data[key]
-                                if rc[din_key] == selected_drug[din_key] and rc[pack_key] == selected_drug[pack_key]:
-                                    row_num = rc_idx
-                                    break
-                            self.logging.info(f"Selecting row number: {row_num}")
-                            [self.ui_action.action('down') for _ in range(row_num)]
-                            self.ui_action.action("enter")
-
-                            rx_found = True
+                        # filter using drug name
+                        if not substitution_allowed and searched_with == "brand":
+                            col_name = "BrandName"
+                            asked_name = new_rx["brand_name"]
                         else:
-                            tag = "combination" if asked_combination_drug else "non-combination"
-                            self.response_message = f"Didn't find any {tag} drugs, matching to {rx_name},{rx_strength};"
+                            col_name = "GenericName"
+                            asked_name = new_rx["generic_name"]
+
+                        search_list[col_name] = search_list[col_name].str.lower()
+                        unique_drug_names = search_list[col_name].unique()
+
+                        rxs_names_similarity = [
+                            {
+                                uq_drug_name: self._words_similarity(
+                                    uq_drug_name, asked_name, col_name
+                                )
+                            } for uq_drug_name in unique_drug_names
+                        ]
+                        self.logging.info(f"Unique {col_name} Similarities: {rxs_names_similarity}")
+                        max_score = max(score for d in rxs_names_similarity for score in d.values())
+                        top_names = {name for d in rxs_names_similarity for name, score in d.items() if
+                                     score == max_score}
+
+                        self.logging.info(
+                            f"Most Similar {col_name}(s): {', '.join(sorted(top_names))} ({max_score})")
+
+                        search_list = search_list[search_list[col_name].isin(top_names)]
+                        self.logging.info(
+                            f"# of Drugs to search after {col_name} filter: {search_list.shape[0]}\n"
+                            f"{search_list.to_markdown()}"
+                        )
+
+                        # select drug with maximum on hand
+                        # Clean and convert OnHand column
+                        search_list["OnHand"] = (
+                            search_list["OnHand"]
+                            .astype(str)
+                            .str.replace(",", "", regex=False)
+                            .str.strip()
+                        )
+
+                        search_list["OnHand"] = pd.to_numeric(search_list["OnHand"], errors="coerce").fillna(0)
+
+                        selected_drug = search_list.loc[search_list["OnHand"].idxmax()].to_dict()
+                        self.logging.info(f"Final Selected Drug: {selected_drug}")
+
+                        row_num = 0
+                        din_key = "DIN"
+                        pack_key = "Pack Size"
+                        for rc_idx, key in enumerate(table_data):
+                            rc = table_data[key]
+                            if rc[din_key] == selected_drug[din_key] and rc[pack_key] == selected_drug[pack_key]:
+                                row_num = rc_idx
+                                break
+                        self.logging.info(f"Selecting row number: {row_num}")
+                        [self.ui_action.action('down') for _ in range(row_num)]
+                        self.ui_action.action("enter")
+
+                        rx_found = True
+                        
             else:
                 self.response_message = (f"No prescription available for '{rx_search}'. "
                                          f"Please update the correct record in the form.")
@@ -2175,6 +2198,7 @@ class KrollUploadPrescription:
         start_time = time.time()
         while True:
             self.ui_action.sleep(sleep)
+            self._click_center()
             search_result = self._find_words_positions(search_for, look_in_grids)
 
             if not len(search_result):
@@ -2197,6 +2221,14 @@ class KrollUploadPrescription:
             time_threshold = time.time() - start_time
             if time_threshold > timeout:
                 break
+
+        self._click_center()
+
+    def _click_center(self):
+        kr_x, kr_y, kr_w, kr_h = self.element_pos["kroll_window"]
+        center_x = kr_x + kr_w // 2
+        center_y = kr_y + kr_h // 2
+        self.ui_action.click_at(center_x, center_y)
 
     def _check_records_availabiltiy(self, table_name):
         records_status = True
@@ -2514,13 +2546,6 @@ class KrollUploadPrescription:
         if not tokens:
             return text
 
-        # 4) Median token length
-        med_len = median(len(tok) for tok in tokens)
-
-        # 5) First token with length > median; else first token
-        for tok in tokens:
-            if len(tok) > med_len:
-                return tok
         return tokens[0]
 
     @staticmethod

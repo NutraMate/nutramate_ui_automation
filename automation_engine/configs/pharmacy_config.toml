@@ -19,6 +19,7 @@ check_sig_change_needed = true
 default_retry = 10
 
 patient_profile_drug_status = [
+    "unfilled",
     "cancelled",
     "backdated",
     "expired",
@@ -29,11 +30,12 @@ patient_profile_drug_status = [
 [upload_prescription.patient_profile_drug_priority]
 other = -1
 blank = 1
-cancelled = 2
-backdated = 3
-expired = 4
-"transferred out (inact)" = 5
-inact = 6
+unfilled = 2
+cancelled = 3
+backdated = 4
+expired = 5
+"transferred out (inact)" = 6
+inact = 7
 
 
 [load_inbound]
