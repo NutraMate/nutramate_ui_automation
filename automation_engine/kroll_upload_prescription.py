@@ -165,7 +165,7 @@ class KrollUploadPrescription:
 
             # Step 5: Iterate over drugs and update drug data
             rx_count = len(self.pr_data["Medicine-Details"])
-            rx_count = str(rx_count)
+            # rx_count = str(rx_count)
             self.logging.info(f"Rx Count: {rx_count}")
 
             def get_current_rx():
@@ -227,7 +227,13 @@ class KrollUploadPrescription:
                                          "Please retry, and if the issue persists, contact support.")
                 return self._return_response(return_type="error")
 
-            for drug_idx in range(int(curr_rx), int(rx_count)+1):
+            if prefilled:
+                self.response_message = ("Kroll prefilled the prescription. "
+                                         "Unable to process this prescription.")
+                return self._return_response(return_type="error")
+
+            self.logging.info(f"Rx Count - {rx_count}")
+            for drug_idx in range(int(curr_rx), rx_count+1):
                 drug_key = f"drug_{drug_idx}"
                 self.logging.info(f"Uploading, Rx - {drug_key} details")
 
@@ -240,20 +246,16 @@ class KrollUploadPrescription:
                         ok_x, ok_y = prefilled
                         self.ui_action.click_at(ok_x, ok_y)
 
-                        if drug_idx == len(rx_count) + 1:
+                        if drug_idx == (rx_count + 1):
                             break
 
-                        next_drug_loaded = False
                         for _ in range(self.default_retry):
-                            curr_rx, _ = get_current_rx()
-                            if int(curr_rx) == int(drug_idx + 1):
-                                next_drug_loaded = True
+                            curr_rx, prefilled = get_current_rx()
+                            if int(curr_rx if curr_rx else -1) == int(drug_idx + 1):
                                 break
 
                         self.logging.info(f"Drug #{drug_idx + 1} Loaded.")
 
-                        if next_drug_loaded:
-                            continue
                     else:
                         drug_updated = getattr(self, step5_details["action"], None)
                         if not drug_updated(drug_data):
@@ -266,7 +268,7 @@ class KrollUploadPrescription:
 
             # Step 6: Start Adjudication process
             self.ui_action.sleep(self.wait_for["before_adjudication"])
-            if False:   # self.element_pos["adjudication_button"]:
+            if self.element_pos["adjudication_button"]:
                 px, py = self.element_pos["adjudication_button"]
                 self.ui_action.click_at(px, py)
             else:
@@ -1015,7 +1017,7 @@ class KrollUploadPrescription:
         avoid_generic_equivalent_pop_up()
 
         # S6. Collect final selected drug profile data and check it
-        dispense_in_pack_size = rx_data.get("Disp_In_Pack_Size", False)
+        dispense_in_pack_size = rx_data.get("PackSize", False)
         if dispense_in_pack_size:
             selected_drug_info = self._get_drug_profile_data(pack_size_only=True)
             pack_size = selected_drug_info["pack_size"]
@@ -1766,10 +1768,11 @@ class KrollUploadPrescription:
                         else:
 
                             d_rc_status = "other"
-                            copied_score = self._words_similarity(
+                            copied_score = 1.0 if "copied" in d_status.lower() else self._words_similarity(
                                 "copied", d_status, "Status"
                             )
-                            if copied_score < 0.90 or "copied" not in d_status.lower():
+
+                            if copied_score < 0.90:
                                 rx_status_similarity = [{
                                     pob_status: self._words_similarity(
                                             pob_status, d_status, "Status"
@@ -2031,7 +2034,7 @@ class KrollUploadPrescription:
 
         # ---------- 1. Collect SIG Quantity, Refills and Days ----------
 
-        if rx_data.get("Disp_In_Pack_Size", False) and pack_size:
+        if rx_data.get("PackSize", False) and pack_size:
             new_disp_qty = float(rx_data["Quantity"]) / float(pack_size)
             if new_disp_qty % 1 == 0:
                 new_disp_qty = max(1, int(new_disp_qty))
@@ -2052,7 +2055,7 @@ class KrollUploadPrescription:
         self.logging.info(f"Days: {days}")
 
         # ---------- 1.1. Update Quantity, Refills and Days for Nursing  ----------
-        if self.patient_info["in_nursing_home"] and not rx_data["Disp_In_Pack_Size"]:
+        if self.patient_info["in_nursing_home"] and not rx_data["PackSize"]:
 
             frequency = rx_data.get("Frequency", 1)
             if not frequency:
