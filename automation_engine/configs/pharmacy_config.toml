@@ -30,12 +30,12 @@ patient_profile_drug_status = [
 [upload_prescription.patient_profile_drug_priority]
 other = -1
 blank = 1
-unfilled = 2
-cancelled = 3
-backdated = 4
-expired = 5
+unfilled = 1
+cancelled = 2
+backdated = 3
+expired = 4
 "transferred out (inact)" = 6
-inact = 7
+inact = 6
 
 
 [load_inbound]

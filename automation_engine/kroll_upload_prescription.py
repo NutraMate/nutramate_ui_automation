@@ -271,6 +271,7 @@ class KrollUploadPrescription:
             if self.element_pos["adjudication_button"]:
                 px, py = self.element_pos["adjudication_button"]
                 self.ui_action.click_at(px, py)
+                self.ui_action.sleep(2)
             else:
                 jd_call = self.pr_data.get("Adjudication-Decision", "ignore").lower()
                 self.response_message = f"Unable to find the button '{jd_call}'."
