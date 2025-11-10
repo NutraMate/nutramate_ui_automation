@@ -34,7 +34,7 @@ unfilled = 1
 cancelled = 2
 backdated = 3
 expired = 4
-"transferred out (inact)" = 6
+"transferred out (inact)" = 5
 inact = 6
 
 

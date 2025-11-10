@@ -19,7 +19,6 @@ import numpy as np
 import pandas as pd
 
 from pathlib import Path
-from statistics import median
 from datetime import datetime
 from contextlib import ExitStack
 from rapidfuzz import process, fuzz
@@ -111,6 +110,7 @@ class KrollUploadPrescription:
 
         self.rx_comment = "Rx filled by AI;"
         self.response_message: str | Exception = ""
+        self.status_response: list = []
 
     def execute(self) -> dict:
         try:
@@ -921,9 +921,7 @@ class KrollUploadPrescription:
         if existed_drug_din:    # if existed_rx available
 
             din_search_list = pharmacy_drugs.get_by_din(self.pharmacy_id, existed_drug_din)
-            if din_search_list:
-                existed_drug_info = din_search_list[0]
-            else:
+            if not din_search_list:
                 self.response_message = f"Unable to find a drug with DIN {existed_drug_din} in the database."
                 return False, pack_size, change_drug
 
@@ -933,7 +931,7 @@ class KrollUploadPrescription:
             #         return False, pack_size, change_drug
             #     self.logging.info(f"Updated drug database since strength missing")
 
-            din_search_list = pharmacy_drugs.get_by_din(self.pharmacy_id, existed_drug_din)
+            # din_search_list = pharmacy_drugs.get_by_din(self.pharmacy_id, existed_drug_din)
             existed_drug_info = din_search_list[0]
             self.logging.info(f"Collect drug from database: {existed_drug_info}")
 
@@ -1151,7 +1149,7 @@ class KrollUploadPrescription:
         if select_type == "regular" and new_drug_db:
             rx_search = new_drug_db.get("din", "")
         else:
-            rx_status = rx_data.get("Status", "Not-Found")
+            # rx_status = rx_data.get("Status", "Not-Found")
             # if rx_status != "Active":
             rx_name = self._first_word(rx_name)
 
@@ -1261,205 +1259,12 @@ class KrollUploadPrescription:
 
                     self.logging.info(f"Looking for Drug (in table): {new_rx}")
 
-                    # collect drug records
-                    records = []
-                    missing_dins = []
-                    for key in table_data:
-                        record = table_data[key]
-                        digits = re.sub(r"\D", "", str(record["DIN"]))
-                        din = str(digits).zfill(8)
-                        table_data[key]["DIN"] = din
+                    row_num = self._select_row_from_drug_list(table_data, new_rx, substitution_allowed, searched_with)
+                    self.logging.info(f"Selecting row number: {row_num}")
+                    [self.ui_action.action('down') for _ in range(row_num)]
+                    self.ui_action.action("enter")
 
-                        drug_db = pharmacy_drugs.get_by_din(self.pharmacy_id, din)
-                        drug_db = drug_db[0] if drug_db else {}
-
-                        rc_strength = table_data[key]["Strength"]
-
-                        rc_form = table_data[key]["Form"]
-                        if not rc_form:
-                            rc_form = drug_db.get("form", "")
-
-                        result = drug_forms.resolve_drug_form(rc_form)
-                        rc_form, form_score = result.standard_form, result.score
-                        self.logging.info(
-                            f"Found Standard Form: `{rc_form}` ({form_score}) for `{record["Form"]}`"
-                        )
-
-                        drug_route = drug_db.get("route", "")
-
-                        if drug_db:
-                            self.logging.info(f"Found DB info using {din}: {drug_db}")
-
-                            if not rc_strength:
-                                rc_strength = drug_db.get("strength", "")
-
-                            drug_generic = drug_db.get("generic_name", "")
-                            drug_brand = drug_db.get("brand_name", "")
-                        else:
-                            missing_dins.append(din)
-                            self.logging.info(f"Not-Found DB info using {din}")
-
-                            drug_db = pharmacy_drugs.search_by_generic(self.pharmacy_id, record["GenericName"])
-                            drug_db = drug_db[0] if drug_db else {}
-                            drug_generic = drug_db.get("generic_name", "")
-                            self.logging.info(f"Found DB info using (Generic) {record["GenericName"]}: {drug_db}")
-
-                            drug_db = pharmacy_drugs.search_by_brand(self.pharmacy_id, record["BrandName"])
-                            drug_db = drug_db[0] if drug_db else {}
-                            drug_brand = drug_db.get("brand_name", "")
-                            self.logging.info(f"Found DB info using (Brand) {record["BrandName"]}: {drug_db}")
-
-                        rx_row = {
-                            "DIN": din,
-                            "GenericName": drug_generic,
-                            "BrandName": drug_brand,
-                            "Strength": rc_strength,
-                            "Form": rc_form,
-                            "Route": drug_route,
-                            "Pack Size": record["Pack Size"],
-                            "OnHand": record["On Hand"],
-                            "Active": True,
-                        }
-
-                        rx_row["CombinationDrug"] = self.is_combination_drug(
-                            rx_row["GenericName"], rx_row["Strength"]
-                        )
-                        records.append(rx_row)
-
-                    self.logging.info(f"Drugs List Count: {len(records)}")
-                    drugs_df = pd.DataFrame(records)
-                    self.logging.info(f"Drugs List: \n{drugs_df.to_markdown()}")
-
-                    missing_dins = ",".join(missing_dins)
-                    if drugs_df.empty:
-                        self.response_message = f"DIN(s) {missing_dins} missing in database — please update drug data."
-                    else:
-                        if missing_dins:
-                            self.rx_comment += f" Missing DIN(s) {missing_dins} in Drug Search;"
-
-                        # collect relevant drugs to search - combination or regular drugs
-                        asked_generic_name = new_rx.get("generic_name")
-                        asked_strength = new_rx.get("strength").replace(" ", "").replace("-", "/")
-                        asked_combination_drug = self.is_combination_drug(asked_generic_name, asked_strength)
-                        self.logging.info(
-                            f"Asked Combination Drug? ({asked_generic_name},{asked_strength}):{asked_combination_drug}"
-                        )
-
-                        search_list = drugs_df[drugs_df["CombinationDrug"] == asked_combination_drug].copy()
-                        self.logging.info(f"# of Drugs to search: {search_list.shape[0]}")
-                        if search_list.empty:
-                            search_list = drugs_df.copy()
-                            self.logging.info(f"# of Drugs to search: {search_list.shape[0]}")
-
-                        # filter using strength
-                        search_list["Strength"] = search_list["Strength"].str.lower()
-                        unique_strengths = search_list["Strength"].unique()
-                        rxs_strength_similarity = [{
-                                uq_rx_strength: self._words_similarity(
-                                    uq_rx_strength, asked_strength, "Strength"
-                                )
-                            } for uq_rx_strength in unique_strengths
-                        ]
-                        self.logging.info(f"Strength Similarities: {rxs_strength_similarity}")
-                        max_score = max(score for d in rxs_strength_similarity for score in d.values())
-                        top_strengths = {strength for d in rxs_strength_similarity for strength, score in d.items()
-                                         if score == max_score}
-
-                        self.logging.info(
-                            f"Proceeding with Strength(s): {', '.join(sorted(top_strengths))} ({max_score})")
-
-                        search_list = search_list[search_list["Strength"].isin(top_strengths)]
-                        self.logging.info(
-                            f"# of Drugs to search after filter using strength: {search_list.shape[0]}")
-
-                        # filter using forms
-                        def form_key(fs: str) -> str:
-                            fs = str(fs or '')
-                            if self.form_length_in_drug_search.lower() == "full":
-                                return fs.strip().lower()
-
-                            # short form: take initial letters only (handles things like "TAB (Tablet)")
-                            m = re.match(r'[A-Za-z]+', fs)
-                            return (m.group(0) if m else fs.strip()).lower()
-
-                        asked_form = new_rx.get("form")
-                        search_list["Form"] = search_list["Form"].apply(lambda x: form_key(x))
-                        unique_forms = search_list["Form"].unique()
-                        rxs_forms_similarity = [
-                            {
-                                uq_rx_form: self._words_similarity(
-                                    uq_rx_form, asked_form, "Form")
-                            } for uq_rx_form in unique_forms
-                        ]
-                        self.logging.info(f"Unique Forms Similarities: {rxs_forms_similarity}")
-                        max_score = max(score for d in rxs_forms_similarity for score in d.values())
-                        top_forms = {form for d in rxs_forms_similarity for form, score in d.items() if
-                                     score == max_score}
-
-                        self.logging.info(f"Proceeding with Form(s): {', '.join(sorted(top_forms))} ({max_score})")
-
-                        search_list = search_list[search_list["Form"].isin(top_forms)]
-                        self.logging.info(f"# of Drugs to search after filter using form: {search_list.shape[0]}")
-
-                        # filter using drug name
-                        if not substitution_allowed and searched_with == "brand":
-                            col_name = "BrandName"
-                            asked_name = new_rx["brand_name"]
-                        else:
-                            col_name = "GenericName"
-                            asked_name = new_rx["generic_name"]
-
-                        search_list[col_name] = search_list[col_name].str.lower()
-                        unique_drug_names = search_list[col_name].unique()
-
-                        rxs_names_similarity = [
-                            {
-                                uq_drug_name: self._words_similarity(
-                                    uq_drug_name, asked_name, col_name
-                                )
-                            } for uq_drug_name in unique_drug_names
-                        ]
-                        self.logging.info(f"Unique {col_name} Similarities: {rxs_names_similarity}")
-                        max_score = max(score for d in rxs_names_similarity for score in d.values())
-                        top_names = {name for d in rxs_names_similarity for name, score in d.items() if
-                                     score == max_score}
-
-                        self.logging.info(
-                            f"Most Similar {col_name}(s): {', '.join(sorted(top_names))} ({max_score})")
-
-                        search_list = search_list[search_list[col_name].isin(top_names)]
-                        self.logging.info(
-                            f"# of Drugs to search after {col_name} filter: {search_list.shape[0]}\n"
-                            f"{search_list.to_markdown()}"
-                        )
-
-                        # select drug with maximum on hand
-                        # Clean and convert OnHand column
-                        search_list["OnHand"] = (
-                            search_list["OnHand"]
-                            .astype(str)
-                            .str.replace(",", "", regex=False)
-                            .str.strip()
-                        )
-
-                        search_list["OnHand"] = pd.to_numeric(search_list["OnHand"], errors="coerce").fillna(0)
-
-                        selected_drug = search_list.loc[search_list["OnHand"].idxmax()].to_dict()
-                        self.logging.info(f"Final Selected Drug: {selected_drug}")
-
-                        row_num = 0
-                        din_key = "DIN"
-                        pack_key = "Pack Size"
-                        for rc_idx, key in enumerate(table_data):
-                            rc = table_data[key]
-                            if rc[din_key] == selected_drug[din_key] and rc[pack_key] == selected_drug[pack_key]:
-                                row_num = rc_idx
-                                break
-                        self.logging.info(f"Selecting row number: {row_num}")
-                        [self.ui_action.action('down') for _ in range(row_num)]
-                        self.ui_action.action("enter")
-
-                        rx_found = True
+                    rx_found = True
                         
             else:
                 self.response_message = (f"No prescription available for '{rx_search}'. "
@@ -1468,16 +1273,318 @@ class KrollUploadPrescription:
         drop_off_screen = False
         for _ in range(self.default_retry):
 
-            if current_screen == "drop_off":
-                drop_off_screen = True
-                break
-
             self.ui_action.action("f11")
             current_screen = self._get_current_screen(looking_for=["drop_off", "drug_profile"])
             if current_screen == "drug_profile":
                 self._handle_pop_ups(search_for=["ok"], look_in_grids=[3, 4])
+            elif current_screen == "drop_off":
+                drop_off_screen = True
+                break
 
         return rx_found, drop_off_screen, rx_inactive
+
+    def _select_row_from_drug_list(self, table_data, new_rx, substitution_allowed, searched_with):
+        """Select best matching drug from table_data using weighted similarity scoring."""
+
+        # Build records with normalized DINs and DB lookups
+        records = []
+        missing_dins = []
+
+        for key in table_data:
+            record = table_data[key]
+            din = re.sub(r"\D", "", str(record["DIN"])).zfill(8)
+            table_data[key]["DIN"] = din
+
+            drug_db = pharmacy_drugs.get_by_din(self.pharmacy_id, din)
+            drug_db = drug_db[0] if drug_db else {}
+
+            rc_strength = record["Strength"]
+            rc_form = record["Form"] or drug_db.get("form", "")
+            result = drug_forms.resolve_drug_form(rc_form)
+            rc_form = result.standard_form
+
+            if drug_db:
+                rc_strength = rc_strength or drug_db.get("strength", "")
+                drug_generic = drug_db.get("generic_name", "")
+                drug_brand = drug_db.get("brand_name", "")
+            else:
+                missing_dins.append(din)
+
+                fallback_db = pharmacy_drugs.search_by_generic(self.pharmacy_id, record["GenericName"])
+                drug_generic = fallback_db[0].get("generic_name", "") if fallback_db else ""
+
+                fallback_db = pharmacy_drugs.search_by_brand(self.pharmacy_id, record["BrandName"])
+                drug_brand = fallback_db[0].get("brand_name", "") if fallback_db else ""
+
+            records.append({
+                "DIN": din,
+                "GenericName": drug_generic,
+                "BrandName": drug_brand,
+                "Strength": rc_strength,
+                "Form": rc_form,
+                "Pack Size": record["Pack Size"],
+                "OnHand": record["On Hand"],
+                "CombinationDrug": self.is_combination_drug(drug_generic, rc_strength)
+            })
+
+        self.logging.info(f"Drugs List Count: {len(records)}")
+        drugs_df = pd.DataFrame(records)
+
+        if drugs_df.empty:
+            self.response_message = f"DIN(s) {','.join(missing_dins)} missing in database — please update drug data."
+            return 0
+
+        if missing_dins:
+            self.rx_comment += f" Missing DIN(s) {','.join(missing_dins)} in Drug Search;"
+
+        # Filter by combination drug type
+        asked_generic_name = new_rx.get("generic_name")
+        asked_strength = new_rx.get("strength").replace(" ", "").replace("-", "/")
+        asked_combination_drug = self.is_combination_drug(asked_generic_name, asked_strength)
+
+        search_list = drugs_df[drugs_df["CombinationDrug"] == asked_combination_drug].copy()
+        if search_list.empty:
+            search_list = drugs_df.copy()
+
+        # Determine search column and weights
+        if not substitution_allowed and searched_with == "brand":
+            col_name = "BrandName"
+            asked_name = new_rx["brand_name"]
+            weight_name, weight_strength, weight_form = 0.50, 0.30, 0.20
+            self.logging.info("Using BRAND search: Name=50%, Strength=30%, Form=20%")
+        else:
+            col_name = "GenericName"
+            asked_name = new_rx["generic_name"]
+            weight_name, weight_strength, weight_form = 0.40, 0.40, 0.20
+            self.logging.info("Using GENERIC search: Name=40%, Strength=40%, Form=20%")
+
+        asked_form = new_rx.get("form")
+
+        # Form normalization function
+        def form_key(fs: str) -> str:
+            fs = str(fs or '')
+            if self.form_length_in_drug_search.lower() == "full":
+                return fs.strip().lower()
+            m = re.match(r'[A-Za-z]+', fs)
+            return (m.group(0) if m else fs.strip()).lower()
+
+        # Calculate similarity scores
+        search_list["NameSimilarity"] = search_list[col_name].str.lower().apply(
+            lambda x: self._words_similarity(x, asked_name, col_name)
+        )
+        search_list["StrengthSimilarity"] = search_list["Strength"].str.lower().apply(
+            lambda x: self._words_similarity(x, asked_strength, "Strength")
+        )
+        search_list["FormSimilarity"] = search_list["Form"].apply(form_key).apply(
+            lambda x: self._words_similarity(x, asked_form, "Form")
+        )
+
+        # Calculate weighted composite score
+        search_list["CompositeScore"] = (
+                (search_list["NameSimilarity"] * weight_name) +
+                (search_list["StrengthSimilarity"] * weight_strength) +
+                (search_list["FormSimilarity"] * weight_form)
+        )
+
+        self.logging.info(f"\nComposite Scores:")
+        for idx, row in search_list.iterrows():
+            self.logging.info(
+                f"DIN {row['DIN']}: Score={row['CompositeScore']:.4f} "
+                f"(Name={row['NameSimilarity']:.2f}, Strength={row['StrengthSimilarity']:.2f}, "
+                f"Form={row['FormSimilarity']:.2f})"
+            )
+
+        # Filter top candidates (within 1% tolerance of max score)
+        max_score = search_list["CompositeScore"].max()
+        top_candidates = search_list[search_list["CompositeScore"] >= (max_score - 0.01)].copy()
+
+        self.logging.info(f"\nTop candidates (score >= {max_score - 0.01:.4f}):")
+        self.logging.info(
+            f"{top_candidates[['DIN', col_name, 'Strength', 'Form', 'CompositeScore', 'OnHand']].to_markdown()}")
+
+        # Select drug with maximum OnHand from top candidates
+        top_candidates["OnHandNumeric"] = pd.to_numeric(
+            top_candidates["OnHand"].astype(str).str.replace(",", "").str.strip(),
+            errors="coerce"
+        ).fillna(0)
+
+        selected_drug = top_candidates.loc[top_candidates["OnHandNumeric"].idxmax()].to_dict()
+
+        self.logging.info(
+            f"\nSelected: DIN={selected_drug['DIN']}, {col_name}={selected_drug[col_name]}, "
+            f"Score={selected_drug['CompositeScore']:.4f}, OnHand={selected_drug['OnHandNumeric']:.0f}"
+        )
+
+        # Find row number in original table_data
+        for rc_idx, key in enumerate(table_data):
+            rc = table_data[key]
+            if rc["DIN"] == selected_drug["DIN"] and rc["Pack Size"] == selected_drug["Pack Size"]:
+                return rc_idx
+
+        return 0
+
+    def _select_row_from_drug_list_old(self, table_data, new_rx, substitution_allowed, searched_with):
+        """Select best matching drug from table_data based on new_rx criteria."""
+
+        # Step 1: Build records with normalized DINs and DB lookups
+        records = []
+        missing_dins = []
+
+        for key in table_data:
+            record = table_data[key]
+            din = re.sub(r"\D", "", str(record["DIN"])).zfill(8)
+            table_data[key]["DIN"] = din
+
+            # Fetch drug from database
+            drug_db = pharmacy_drugs.get_by_din(self.pharmacy_id, din)
+            drug_db = drug_db[0] if drug_db else {}
+
+            # Resolve form and strength
+            rc_strength = record["Strength"]
+            rc_form = record["Form"] or drug_db.get("form", "")
+            result = drug_forms.resolve_drug_form(rc_form)
+            rc_form, form_score = result.standard_form, result.score
+            self.logging.info(f"Standard Form: `{rc_form}` ({form_score}) for `{record['Form']}`")
+
+            # Get drug names and route
+            drug_route = drug_db.get("route", "")
+
+            if drug_db:
+                self.logging.info(f"Found DB info using {din}: {drug_db}")
+                rc_strength = rc_strength or drug_db.get("strength", "")
+                drug_generic = drug_db.get("generic_name", "")
+                drug_brand = drug_db.get("brand_name", "")
+            else:
+                missing_dins.append(din)
+                self.logging.info(f"Not-Found DB info using {din}")
+
+                # Fallback: search by generic/brand
+                fallback_db = pharmacy_drugs.search_by_generic(self.pharmacy_id, record["GenericName"])
+                drug_generic = fallback_db[0].get("generic_name", "") if fallback_db else ""
+                self.logging.info(f"Found DB info using (Generic) {record['GenericName']}: {fallback_db}")
+
+                fallback_db = pharmacy_drugs.search_by_brand(self.pharmacy_id, record["BrandName"])
+                drug_brand = fallback_db[0].get("brand_name", "") if fallback_db else ""
+                self.logging.info(f"Found DB info using (Brand) {record['BrandName']}: {fallback_db}")
+
+            # Build record
+            rx_row = {
+                "DIN": din,
+                "GenericName": drug_generic,
+                "BrandName": drug_brand,
+                "Strength": rc_strength,
+                "Form": rc_form,
+                "Route": drug_route,
+                "Pack Size": record["Pack Size"],
+                "OnHand": record["On Hand"],
+                "Active": True,
+                "CombinationDrug": self.is_combination_drug(drug_generic, rc_strength)
+            }
+            records.append(rx_row)
+
+        self.logging.info(f"Drugs List Count: {len(records)}")
+        drugs_df = pd.DataFrame(records)
+        self.logging.info(f"Drugs List:\n{drugs_df.to_markdown()}")
+
+        # Handle missing DINs
+        if drugs_df.empty:
+            self.response_message = f"DIN(s) {','.join(missing_dins)} missing in database — please update drug data."
+            return 0
+
+        if missing_dins:
+            self.rx_comment += f" Missing DIN(s) {','.join(missing_dins)} in Drug Search;"
+
+        # Step 2: Filter by combination drug type
+        asked_generic_name = new_rx.get("generic_name")
+        asked_strength = new_rx.get("strength").replace(" ", "").replace("-", "/")
+        asked_combination_drug = self.is_combination_drug(asked_generic_name, asked_strength)
+        self.logging.info(f"Asked Combination Drug? ({asked_generic_name},{asked_strength}): {asked_combination_drug}")
+
+        search_list = drugs_df[drugs_df["CombinationDrug"] == asked_combination_drug].copy()
+        self.logging.info(f"# of Drugs to search: {search_list.shape[0]}")
+
+        if search_list.empty:
+            search_list = drugs_df.copy()
+            self.logging.info(f"# of Drugs to search (fallback): {search_list.shape[0]}")
+
+        # Step 3: Filter by strength similarity
+        search_list["Strength"] = search_list["Strength"].str.lower()
+        unique_strengths = search_list["Strength"].unique()
+
+        strength_scores = {
+            strength: self._words_similarity(strength, asked_strength, "Strength")
+            for strength in unique_strengths
+        }
+        self.logging.info(f"Strength Similarities: {strength_scores}")
+
+        max_score = max(strength_scores.values())
+        top_strengths = {s for s, score in strength_scores.items() if score == max_score}
+        self.logging.info(f"Proceeding with Strength(s): {', '.join(sorted(top_strengths))} ({max_score})")
+
+        search_list = search_list[search_list["Strength"].isin(top_strengths)]
+        self.logging.info(f"# of Drugs after strength filter: {search_list.shape[0]}")
+
+        # Step 4: Filter by form similarity
+        def form_key(fs: str) -> str:
+            fs = str(fs or '')
+            if self.form_length_in_drug_search.lower() == "full":
+                return fs.strip().lower()
+            m = re.match(r'[A-Za-z]+', fs)
+            return (m.group(0) if m else fs.strip()).lower()
+
+        asked_form = new_rx.get("form")
+        search_list["Form"] = search_list["Form"].apply(form_key)
+        unique_forms = search_list["Form"].unique()
+
+        form_scores = {
+            form: self._words_similarity(form, asked_form, "Form")
+            for form in unique_forms
+        }
+        self.logging.info(f"Form Similarities: {form_scores}")
+
+        max_score = max(form_scores.values())
+        top_forms = {f for f, score in form_scores.items() if score == max_score}
+        self.logging.info(f"Proceeding with Form(s): {', '.join(sorted(top_forms))} ({max_score})")
+
+        search_list = search_list[search_list["Form"].isin(top_forms)]
+        self.logging.info(f"# of Drugs after form filter: {search_list.shape[0]}")
+
+        # Step 5: Filter by drug name similarity
+        col_name = "BrandName" if (not substitution_allowed and searched_with == "brand") else "GenericName"
+        asked_name = new_rx["brand_name"] if col_name == "BrandName" else new_rx["generic_name"]
+
+        search_list[col_name] = search_list[col_name].str.lower()
+        unique_names = search_list[col_name].unique()
+
+        name_scores = {
+            name: self._words_similarity(name, asked_name, col_name)
+            for name in unique_names
+        }
+        self.logging.info(f"{col_name} Similarities: {name_scores}")
+
+        max_score = max(name_scores.values())
+        top_names = {n for n, score in name_scores.items() if score == max_score}
+        self.logging.info(f"Most Similar {col_name}(s): {', '.join(sorted(top_names))} ({max_score})")
+
+        search_list = search_list[search_list[col_name].isin(top_names)]
+        self.logging.info(f"# of Drugs after {col_name} filter: {search_list.shape[0]}\n{search_list.to_markdown()}")
+
+        # Step 6: Select drug with maximum OnHand quantity
+        search_list["OnHand"] = pd.to_numeric(
+            search_list["OnHand"].astype(str).str.replace(",", "").str.strip(),
+            errors="coerce"
+        ).fillna(0)
+
+        selected_drug = search_list.loc[search_list["OnHand"].idxmax()].to_dict()
+        self.logging.info(f"Final Selected Drug: {selected_drug}")
+
+        # Step 7: Find row number in original table_data
+        for rc_idx, key in enumerate(table_data):
+            rc = table_data[key]
+            if rc["DIN"] == selected_drug["DIN"] and rc["Pack Size"] == selected_drug["Pack Size"]:
+                return rc_idx
+
+        return 0
 
     def _select_alternative_drug(self, search_method) -> None:
 
@@ -1787,7 +1894,9 @@ class KrollUploadPrescription:
                                 )
                                 self.logging.info(f"Found Status: {closet_status} ({sim_score})")
 
-                                if sim_score > 0.6:
+                                if "inact" in d_status and closet_status != "transferred out (inact)":
+                                    d_rc_status = "inact"
+                                elif sim_score > 0.6:
                                     d_rc_status = closet_status
 
                         rx_row = {
@@ -2161,6 +2270,9 @@ class KrollUploadPrescription:
         for char in rx_status:
             self.ui_action.action(char)
 
+        self.status_response.append(f"{rx_data["DrugName"]}: "
+                                    f"{self.rx_comment.replace("Rx filled by AI;", "").strip()}")
+
         [self.ui_action.action("tab") for _ in range(2)]
         self.ui_action.write_text(self.rx_comment)
         self.rx_comment = "Rx filled by AI;"
@@ -2417,8 +2529,13 @@ class KrollUploadPrescription:
         prescription_id = self.pr_data.get("PrescriptionId", self.pr_data.get("title", ""))
         self.logging.info(f"Prescription ID: {prescription_id}")
 
+        if return_type == "info":
+            response_message = "\t".join(self.status_response)
+        else:
+            response_message = self.response_message
+
         log_function = getattr(self.logging, return_type, None)
-        log_function(self.response_message)
+        log_function(response_message)
         self._save_flow_to_config()
         self.logging.save_log(self.pharmacy_id, prescription_id)
 
@@ -2428,7 +2545,7 @@ class KrollUploadPrescription:
         manager.open_software(full_screen=full_screen)
 
         response = {
-            return_type: self.response_message,
+            return_type: response_message,
             "error_details": error_details
         }
 
