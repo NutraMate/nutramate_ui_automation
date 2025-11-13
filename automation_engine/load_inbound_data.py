@@ -66,6 +66,8 @@ class CollectInboundData:
 
         self.default_retry = config_data["upload_prescription"]["default_retry"]
         self.recent_first = config_data["load_inbound"]["recent_first"]
+        self.llm_model_version = config_data["extraction"]["model"]
+        self.logging.info(f"LLM Model Version: {self.llm_model_version}")
 
         self.delete_inbound = delete_inbound
         self.inbound_count = inbound_count
@@ -648,7 +650,7 @@ class CollectInboundData:
                 raise FileNotFoundError("[Extraction] PDF input is missing or empty.")
 
             resp = prescription_extraction.extract_prescription(
-                self.session, self.pharmacy_id, file_path
+                self.session, self.pharmacy_id, self.llm_model_version, file_path
             )
 
             payload = resp.get("extracted", {}) or {}

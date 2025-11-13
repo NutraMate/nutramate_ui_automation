@@ -81,6 +81,7 @@ class KrollUploadPrescription:
         # 0 -> full, 1 -> short
         self.form_length_in_drug_search = config_data["upload_prescription"]["form_length_in_drug_search"][0]
         self.check_sig_change_needed = config_data["upload_prescription"]["check_sig_change_needed"]
+        self.check_qty_change_needed = config_data["upload_prescription"]["check_qty_change_needed"]
         self.patient_profile_drug_status = config_data["upload_prescription"]["patient_profile_drug_status"]
         self.patient_profile_drug_priority = config_data["upload_prescription"]["patient_profile_drug_priority"]
         self.default_retry = config_data["upload_prescription"]["default_retry"]
@@ -227,44 +228,53 @@ class KrollUploadPrescription:
                                          "Please retry, and if the issue persists, contact support.")
                 return self._return_response(return_type="error")
 
-            if prefilled:
-                self.response_message = ("Kroll prefilled the prescription. "
-                                         "Unable to process this prescription.")
-                return self._return_response(return_type="error")
-
             self.logging.info(f"Rx Count - {rx_count}")
-            for drug_idx in range(int(curr_rx), rx_count+1):
-                drug_key = f"drug_{drug_idx}"
-                self.logging.info(f"Uploading, Rx - {drug_key} details")
+            if prefilled:
+                drugs_filled = 0
+                for drug_idx in range(int(curr_rx), rx_count + 1):
+                    self.logging.info(f"Step 5: Selecting drug: #{drug_idx}")
 
-                step5_details = self.automation_flow["step_5"][drug_key]
-                drug_data = self.pr_data["Medicine-Details"][step5_details["index"]]
-                self.logging.info(f"Step 5: Selecting drug: {drug_data['BrandName']}")
+                    ok_x, ok_y = prefilled
+                    self.ui_action.click_at(ok_x, ok_y)
+                    drugs_filled += 1
+                    self.logging.info(f"Selected Drug #{drug_idx}.")
 
-                if not step5_details["status"]:
-                    if prefilled:
-                        ok_x, ok_y = prefilled
-                        self.ui_action.click_at(ok_x, ok_y)
+                    if drug_idx == (rx_count + 1):
+                        break
 
-                        if drug_idx == (rx_count + 1):
+                    for _ in range(self.default_retry):
+                        curr_rx, prefilled = get_current_rx()
+                        if int(curr_rx if curr_rx else -1) == int(drug_idx + 1):
                             break
 
-                        for _ in range(self.default_retry):
-                            curr_rx, prefilled = get_current_rx()
-                            if int(curr_rx if curr_rx else -1) == int(drug_idx + 1):
-                                break
+                    if not prefilled:
+                        break
 
-                        self.logging.info(f"Drug #{drug_idx + 1} Loaded.")
+                    self.logging.info(f"Drug #{drug_idx + 1} Loaded.")
 
-                    else:
+                self.status_response.append(f"Kroll prefilled the prescription;")
+                if drugs_filled != rx_count:
+                    self.status_response.append(f"{rx_count - drugs_filled} medications are missed;")
+            else:
+                for drug_idx in range(int(curr_rx), rx_count+1):
+                    drug_key = f"drug_{drug_idx}"
+                    self.logging.info(f"Uploading, Rx - {drug_key} details")
+
+                    step5_details = self.automation_flow["step_5"][drug_key]
+                    drug_data = self.pr_data["Medicine-Details"][step5_details["index"]]
+                    self.logging.info(f"Step 5: Selecting drug: {drug_data['BrandName']}")
+
+                    if not step5_details["status"]:
                         drug_updated = getattr(self, step5_details["action"], None)
                         if not drug_updated(drug_data):
                             return self._return_response(return_type="error")
 
-                step5_details["status"] = True
-                self.logging.info(f"Step 5 completed successfully: Selected Drug -> {drug_data}.")
-                del step5_details
+                    step5_details["status"] = True
+                    self.logging.info(f"Step 5 completed successfully: Selected Drug -> {drug_data}.")
+                    del step5_details
+
             self.automation_flow["process_last_step"] = "selected-drugs"
+            return self._return_response(return_type="info")
 
             # Step 6: Start Adjudication process
             self.ui_action.sleep(self.wait_for["before_adjudication"])
@@ -918,7 +928,7 @@ class KrollUploadPrescription:
         new_drug_db = {}
         change_drug = True
         existed_drug_din = existed_rx.get("DIN", "")
-        if existed_drug_din:    # if existed_rx available
+        if existed_drug_din:
 
             din_search_list = pharmacy_drugs.get_by_din(self.pharmacy_id, existed_drug_din)
             if not din_search_list:
@@ -942,12 +952,6 @@ class KrollUploadPrescription:
             self.logging.info(
                 f"Check Strength Similarity: [copy_over_strength {existed_rx_strength} | asked_strength {rx_strength}]"
             )
-            # check_similarities = {
-            #     "strength": [existed_rx_strength, rx_strength],
-            # }
-            # similarities = drug_forms.group_similarity(check_similarities)
-            # self.logging.info(f"API Similarities: {similarities}")
-            # similar_strength = True if similarities.scores.get("strength", 0.0) > 0.9 else False
             strength_similarity = self._words_similarity(existed_rx_strength, rx_strength, "Strength")
             similar_strength = True if strength_similarity > 0.9 else False
 
@@ -2086,7 +2090,7 @@ class KrollUploadPrescription:
                     self.rx_comment += f" All records have `copied` in their status;"
 
         self.ui_action.action("f11")
-        current_screen = self._get_current_screen(looking_for=["drop_off"], retry=1)
+        current_screen = self._get_current_screen(looking_for=["drop_off"])
         if current_screen == "drop_off":
 
             search_for = ["select an option", "product is available"]
@@ -2202,11 +2206,18 @@ class KrollUploadPrescription:
         change_sig = True
         if self.check_sig_change_needed and not drug_changed:
             curr_usage = self._get_current_usage_data()
-            same_qty = str(curr_usage["qty"]) == str(qty)
-            self.logging.info(f"Same Qty: {same_qty} ({curr_usage["qty"]}, {qty})")
 
             same_days = str(curr_usage["days"]) == str(days)
             self.logging.info(f"Same Days: {same_days} ({curr_usage["days"]}, {days})")
+
+            qty_changeable_due_to_form = not any(f in rx_data["Form"].lower() for f in ["tablet", "caplet", "capsule"])
+            if self.check_qty_change_needed and same_days and qty_changeable_due_to_form:
+                self.logging.info(f"Quantity will remain same!")
+                qty = curr_usage["qty"]
+
+            same_qty = str(curr_usage["qty"]) == str(qty)
+            self.logging.info(f"Same Qty: {same_qty} ({curr_usage["qty"]}, {qty})")
+
             if same_qty and same_days:
                 msg = "Please review SIG — no changes applied since Disp Qty and Days match."
                 self.logging.info(msg)

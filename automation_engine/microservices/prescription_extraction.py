@@ -128,6 +128,7 @@ def _handle_response(resp: requests.Response, expect_json: bool = True) -> Dict[
 def extract_prescription(
     session: requests.Session,
     pharmacy_id: str,
+    llm_model_version: str,
     file_path: str,
     debug: bool = True,
     timeout: Tuple[int, int] = DEFAULT_TIMEOUT,
@@ -139,6 +140,7 @@ def extract_prescription(
     mime = _guess_mime(file_path)
     data = {
         "pharmacy_id": pharmacy_id,
+        "llm_model_version": llm_model_version,
         "debug": "true" if debug else "false",
     }
     files = {

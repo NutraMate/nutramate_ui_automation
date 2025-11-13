@@ -4,6 +4,8 @@
 pharmacy_id = "95ONYM7"
 data_encrypted = true
 
+[extraction]
+model = "7B"
 
 [upload_prescription]
 copy_over_without_strength = true
@@ -15,6 +17,7 @@ form_length_in_drug_search = [
 ]
 
 check_sig_change_needed = true
+check_qty_change_needed = true
 
 default_retry = 10
 
