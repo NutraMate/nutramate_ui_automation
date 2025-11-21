@@ -274,7 +274,6 @@ class KrollUploadPrescription:
                     del step5_details
 
             self.automation_flow["process_last_step"] = "selected-drugs"
-            return self._return_response(return_type="info")
 
             # Step 6: Start Adjudication process
             self.ui_action.sleep(self.wait_for["before_adjudication"])

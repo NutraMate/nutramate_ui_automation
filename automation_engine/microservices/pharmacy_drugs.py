@@ -36,7 +36,9 @@ SEARCH_GENERIC_PATH = "search-generic"
 SEARCH_BRAND_PATH = "search-brand"
 SEARCH_DRUG_PATH = "search-drug"
 COUNT_PATH = "count"
-UPDATE_DETAILS_PATH = "update-details"  # add in urls.py if not present
+UPDATE_DETAILS_PATH = "update-details"
+LIST_PHARMACIES_PATH = "list-pharmacies"
+ALL_BY_PHARMACY_PATH = "all-by-pharmacy"
 
 
 # --------------------------------------------------------------------------------------
@@ -338,6 +340,79 @@ def update_details(
     url = _join(base or DRUG_API_URL, UPDATE_DETAILS_PATH)
     url = url.rstrip("/") + "/"
     resp = requests.post(url, headers=_headers({"Content-Type": "application/json"}, token), json=payload, timeout=timeout)
+    return _handle(resp)
+
+
+def list_pharmacies(
+    *,
+    base: str | None = None,
+    token: str | None = None,
+    timeout: int = DEFAULT_TIMEOUT,
+) -> dict:
+    """
+    List all unique pharmacy IDs.
+
+    Endpoint: GET {base}/list-pharmacies/
+
+    Returns:
+        {
+            "pharmacy_ids": ["P1", "P2", ...]
+        }
+    """
+    url = _join(base or DRUG_API_URL, LIST_PHARMACIES_PATH)
+    resp = requests.get(url, headers=_headers(token=token), timeout=timeout)
+    return _handle(resp)
+
+
+def get_all_by_pharmacy(
+    pharmacy_id: str,
+    *,
+    limit: int | None = 100,
+    offset: int | None = 0,
+    is_active: bool | None = None,
+    base: str | None = None,
+    token: str | None = None,
+    timeout: int = DEFAULT_TIMEOUT,
+) -> dict:
+    """
+    Get all PharmacyDrug records for a given pharmacy_id with limit & offset.
+
+    Endpoint: GET {base}/all-by-pharmacy/?pharmacy_id=...&limit=...&offset=...[&is_active=true|false]
+
+    Returns a dict matching the API response:
+      {
+        "pharmacy_id": "...",
+        "total": int,
+        "offset": int,
+        "limit": int,
+        "count": int,
+        "items": [ {PharmacyDrug}, ... ]
+      }
+    """
+    if not pharmacy_id:
+        raise ValueError("pharmacy_id is required")
+
+    url = _join(base or DRUG_API_URL, ALL_BY_PHARMACY_PATH)
+    params: dict[str, t.Any] = {"pharmacy_id": pharmacy_id}
+
+    # normalize & validate pagination
+    try:
+        if limit is not None:
+            params["limit"] = max(1, int(limit))
+    except Exception:
+        params["limit"] = 100
+
+    try:
+        if offset is not None:
+            o = int(offset)
+            params["offset"] = o if o >= 0 else 0
+    except Exception:
+        params["offset"] = 0
+
+    if is_active is not None:
+        params["is_active"] = "true" if bool(is_active) else "false"
+
+    resp = requests.get(url, headers=_headers(token=token), params=params, timeout=timeout)
     return _handle(resp)
 
 
