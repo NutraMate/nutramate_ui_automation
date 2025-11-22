@@ -23,6 +23,7 @@ default_retry = 10
 
 patient_profile_drug_status = [
     "unfilled",
+    "partfill",
     "cancelled",
     "backdated",
     "expired",
@@ -34,6 +35,7 @@ patient_profile_drug_status = [
 other = -1
 blank = 1
 unfilled = 1
+partfill = 1
 cancelled = 2
 backdated = 3
 expired = 4
