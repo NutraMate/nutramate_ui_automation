@@ -178,7 +178,7 @@ if __name__ == "__main__":
     EXE = r"local_run.py"
 
     # Choose an action: "upload" | "batch" | "collect"
-    ACTION = "collect"
+    ACTION = "upload"
 
     # Required TOML config for all actions
     CONFIG_PATH = r"automation_engine\configs\pharmacy_config.toml"
@@ -188,7 +188,7 @@ if __name__ == "__main__":
 
     # ---- Action-specific knobs -------------------------------------------- #
     # Upload
-    UPLOAD_PATH = r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\Oct 25\dg3.pdf"
+    UPLOAD_PATH = r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\Nov 19\DN13.pdf"
 
     # Batch (space-separated folders after --folders)
     BATCH_FOLDERS = [

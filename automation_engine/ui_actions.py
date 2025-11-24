@@ -102,6 +102,6 @@ class UIAction:
         for _ in range(loop):
             self.action('down')
 
-    def sleep(self, sec) -> None:
+    def sleep(self, sec: int | float = 1) -> None:
         self.logger.info(f"Waiting for {sec} sec")
         time.sleep(sec)
