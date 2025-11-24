@@ -1165,7 +1165,8 @@ class KrollUploadPrescription:
             self.logging.info(
                 f"Check Strength Similarity: [copy_over_strength {existed_rx_strength} | asked_strength {rx_strength}]"
             )
-            similar_strength = existed_rx_strength == rx_strength
+            strength_similarity = self._words_similarity(existed_rx_strength, rx_strength, "Strength")
+            similar_strength = True if strength_similarity > 0.93 else False
 
             # drug change required because strength or form is different
             if similar_strength:
