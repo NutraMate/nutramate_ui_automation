@@ -761,11 +761,11 @@ class KrollUploadPrescription:
             for _ in range(self.default_retry * 3):
                 current_window = manager.get_active_window_info()
                 current_window_title = current_window.get("title")
+                self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
+
                 current_window_geom = current_window.get("geometry")
                 if current_window_geom == self.element_pos["kroll_window"]:
                     continue
-
-                self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
 
                 if "Open" in current_window_title:
                     prescription_added = self._write_prescription_path()
@@ -788,6 +788,8 @@ class KrollUploadPrescription:
                         px, py = self.get_control_midpoint(button)
                         self.ui_action.click_at(px, py)
                         break
+
+                self.ui_action.sleep()
 
             if rx_added:
                 for _ in range(self.default_retry * 3):
@@ -1166,7 +1168,7 @@ class KrollUploadPrescription:
                 f"Check Strength Similarity: [copy_over_strength {existed_rx_strength} | asked_strength {rx_strength}]"
             )
             strength_similarity = self._words_similarity(existed_rx_strength, rx_strength, "Strength")
-            similar_strength = True if strength_similarity > 0.93 else False
+            similar_strength = True if strength_similarity > 0.91 else False
 
             # drug change required because strength or form is different
             if similar_strength:
@@ -2396,7 +2398,7 @@ class KrollUploadPrescription:
         qty = quantity
         refills = rx_data.get("Refills", 0)
         auth_qty = rx_data.get("AuthorizedQuantity", "")
-        if not auth_qty:
+        if not auth_qty or rx_data.get("PackSize", False):
             auth_qty = (refills + 1) * float(qty)
 
         days = rx_data.get("Days", 30)

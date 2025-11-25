@@ -43,8 +43,8 @@ class UIAction:
             pyautogui.write(str(text))
 
         if action:
-            self.sleep(1)
             pyautogui.press(action)
+            self.sleep()
 
     def move_cursor_at(self, x, y):
         x, y = int(x), int(y)
