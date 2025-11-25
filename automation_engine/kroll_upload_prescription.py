@@ -1375,6 +1375,7 @@ class KrollUploadPrescription:
         rx_status = rx_data.get("Status", "Not-Found")
         searched_with = "generic" if substitution_allowed else "brand"
         rx_name = rx_data.get("GenericName", "") if substitution_allowed else rx_data.get("BrandName", "")
+        rx_name = rx_name.split(" ")[0]
 
         rx_strength = f"{rx_data.get("Strength", "")}".replace(" ", "")
         rx_strength = self._first_numeric(rx_strength)
@@ -1422,6 +1423,7 @@ class KrollUploadPrescription:
             if not records_available:
                 searched_with = "brand"
                 rx_name = rx_data.get("BrandName", "")
+                rx_name = rx_name.split(" ")[0]
                 new_rx_name = rx_name if rx_status != "Not-Found" else self._first_word(rx_name)
                 new_rx_search = f"{new_rx_name},{rx_strength}" if rx_strength else new_rx_name
 
@@ -2049,6 +2051,7 @@ class KrollUploadPrescription:
 
             filtered_with = "generic"
             rx_name = rx_data["GenericName"]
+            rx_name = rx_name.split(" ")[0]
             filter_rxs_with = rx_name if rx_status != "Not-Found" else self._first_word(rx_name)
 
             patient_rxs_status, patient_rxs = _get_patient_filtered_rxs(filter_rxs_with)
@@ -2059,6 +2062,7 @@ class KrollUploadPrescription:
 
                 filtered_with = "brand"
                 rx_name = rx_data["BrandName"]
+                rx_name = rx_name.split(" ")[0]
                 filter_rxs_with_brand = rx_name if rx_status != "Not-Found" else self._first_word(rx_name)
 
                 if filter_rxs_with_brand != filter_rxs_with:
