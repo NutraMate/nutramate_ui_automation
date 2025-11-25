@@ -791,6 +791,8 @@ class KrollUploadPrescription:
 
                 self.ui_action.sleep()
 
+            self.logging.info(f"[ATTACH Rx] Prescription Added.")
+
             if rx_added:
                 for _ in range(self.default_retry * 3):
                     current_window = manager.get_active_window_info()
@@ -813,6 +815,8 @@ class KrollUploadPrescription:
                             self.ui_action.click_at(px, py)
 
                     self.ui_action.sleep()
+
+            self.logging.info(f"[ATTACH Rx] Prescription Saved.")
 
             rx_saved = False
             for _ in range(self.default_retry * 3):
@@ -894,7 +898,8 @@ class KrollUploadPrescription:
                 current_window_title = current_window.get("title")
                 self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
 
-                if "Open" not in current_window_title:
+                if current_window_title == "Scan Image":
+                    self.ui_action.sleep()
                     return True
 
             return False
