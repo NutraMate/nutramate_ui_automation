@@ -5,7 +5,7 @@ pharmacy_id = "95ONYM7"
 data_encrypted = true
 
 [extraction]
-model = "7B"
+model = "Server2"
 
 [upload_prescription]
 copy_over_without_strength = true
@@ -45,6 +45,7 @@ inact = 6
 
 [load_inbound]
 recent_first = false
+show_inbound = "Pending"    # Pending | Completed | Deleted
 
 
 [wait_for]

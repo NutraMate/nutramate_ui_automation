@@ -178,7 +178,7 @@ if __name__ == "__main__":
     EXE = r"local_run.py"
 
     # Choose an action: "upload" | "batch" | "collect"
-    ACTION = "upload"
+    ACTION = "collect"
 
     # Required TOML config for all actions
     CONFIG_PATH = r"automation_engine\configs\pharmacy_config.toml"
