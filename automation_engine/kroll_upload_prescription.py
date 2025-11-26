@@ -793,15 +793,25 @@ class KrollUploadPrescription:
 
             self.logging.info(f"[ATTACH Rx] Prescription Added.")
 
+            rx_saved = False
             if rx_added:
                 for _ in range(self.default_retry * 3):
+                    self.ui_action.sleep()
                     current_window = manager.get_active_window_info()
                     current_window_title = current_window.get("title")
-
-                    if "Scan Image" not in current_window_title:
-                        break
-
                     self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
+
+                    buttons = self.filter_controls_by_text(
+                        current_window.get("window_content", []),
+                        labels=["Don't Use This Image"],
+                        partial_match=True
+                    )
+
+                    button = buttons.get("Don't Use This Image", None)
+                    if button:
+                        rx_saved = True
+                        self.ui_action.sleep()
+                        break
 
                     buttons = self.filter_controls_by_text(
                         current_window.get("window_content", []),
@@ -809,31 +819,18 @@ class KrollUploadPrescription:
                         partial_match=True
                     )
 
-                    for _, button in buttons.items():
-                        if button:
-                            px, py = self.get_control_midpoint(button)
-                            self.ui_action.click_at(px, py)
+                    button = buttons.get("Save", None)
+                    if button:
+                        px, py = self.get_control_midpoint(button)
+                        self.ui_action.click_at(px, py)
+                        continue
 
-                    self.ui_action.sleep()
+                    x, y, w, h = self.element_pos["kroll_window"]
+                    cx = int(x + w / 2)
+                    cy = int(y + h / 2)
+                    self.ui_action.click_at(cx, cy)
 
             self.logging.info(f"[ATTACH Rx] Prescription Saved.")
-
-            rx_saved = False
-            for _ in range(self.default_retry * 3):
-                current_window = manager.get_active_window_info()
-                buttons = self.filter_controls_by_text(
-                    current_window.get("window_content", []),
-                    labels=["Don't Use This Image"],
-                    partial_match=True
-                )
-
-                button = buttons["Don't Use This Image"]
-                if not button:
-                    self.ui_action.sleep()
-                    continue
-
-                rx_saved = True
-                break
 
             if rx_saved:
                 x, y, w, h = self.element_pos["kroll_window"]
@@ -1158,8 +1155,8 @@ class KrollUploadPrescription:
         existed_drug_din = existed_rx.get("DIN", "")
         if existed_drug_din:
 
-            records = pharmacy_drugs.get_by_din(self.pharmacy_id, existed_drug_din)
-            existed_drug_info = next((r for r in records if not r["is_active"]), records[0] if records else {})
+            db_records = pharmacy_drugs.get_by_din(self.pharmacy_id, existed_drug_din)
+            existed_drug_info = next((r for r in db_records if not r["is_active"]), db_records[0] if db_records else {})
             self.logging.info(f"Collect drug from database: {existed_drug_info}")
 
             if not existed_drug_info:
@@ -1546,13 +1543,12 @@ class KrollUploadPrescription:
         records = []
         missing_dins = []
 
-        for key in table_data:
-            record = table_data[key]
+        for key, record in table_data.items():
             din = re.sub(r"\D", "", str(record["DIN"])).zfill(8)
-            table_data[key]["DIN"] = din
+            # table_data[key]["DIN"] = din
 
-            records = pharmacy_drugs.get_by_din(self.pharmacy_id, din)
-            drug_db = next((r for r in records if not r["is_active"]), records[0] if records else {})
+            db_records = pharmacy_drugs.get_by_din(self.pharmacy_id, din)
+            drug_db = next((r for r in db_records if not r["is_active"]), db_records[0] if db_records else {})
 
             rc_strength = record["Strength"]
             rc_form = record["Form"] or drug_db.get("form", "")
@@ -1692,8 +1688,8 @@ class KrollUploadPrescription:
             table_data[key]["DIN"] = din
 
             # Fetch drug from database
-            drug_db = pharmacy_drugs.get_by_din(self.pharmacy_id, din)
-            drug_db = drug_db[0] if drug_db else {}
+            db_records = pharmacy_drugs.get_by_din(self.pharmacy_id, din)
+            drug_db = next((r for r in db_records if not r["is_active"]), db_records[0] if db_records else {})
 
             # Resolve form and strength
             rc_strength = record["Strength"]
@@ -2094,8 +2090,8 @@ class KrollUploadPrescription:
                     if din not in seen_dins:
                         seen_dins.add(din)
 
-                        records = pharmacy_drugs.get_by_din(self.pharmacy_id, din)
-                        drug_db = next((r for r in records if not r["is_active"]), records[0] if records else {})
+                        db_records = pharmacy_drugs.get_by_din(self.pharmacy_id, din)
+                        drug_db = next((r for r in db_records if not r["is_active"]), db_records[0] if db_records else {})
                         if drug_db:
                             form_val = drug_db.get("form", "") or ""
                             m = re.match(r"^\w+", form_val)
