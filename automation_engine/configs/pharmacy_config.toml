@@ -3,14 +3,13 @@
 # PHARMACY_T_ID = "31JWTY0"
 pharmacy_id = "95ONYM7"
 data_encrypted = true
+default_retry = 10
 
 [extraction]
 model = "Server2"
 
 [upload_prescription]
-copy_over_without_strength = true
-keep_updating_drugs = false
-
+search_full_rx_name = false
 form_length_in_drug_search = [
     "full",
     "short",
@@ -18,8 +17,6 @@ form_length_in_drug_search = [
 
 check_sig_change_needed = true
 check_qty_change_needed = true
-
-default_retry = 10
 
 patient_profile_drug_status = [
     "unfilled",
@@ -49,8 +46,6 @@ show_inbound = "Pending"    # Pending | Completed | Deleted
 
 
 [wait_for]
-load_patient_profile = 1
 finalize_rx = 2
 save_rx = 2
 before_adjudication = 3
-default = 1

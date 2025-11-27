@@ -62,8 +62,14 @@ class KrollUploadPrescription:
         with config_path.open("rb") as f:
             config_data = tomllib.load(f)
 
-        self.pharmacy_id = config_data["pharmacy"]["pharmacy_id"]
-        self.data_encrypted = config_data["pharmacy"]["data_encrypted"]
+        pharmacy_cnf = config_data.get("pharmacy", {})
+        self.pharmacy_id = pharmacy_cnf.get("pharmacy_id", None)
+        if self.pharmacy_id is None:
+            raise KeyError("`pharmacy_id` is missing in config file")
+
+        self.data_encrypted = pharmacy_cnf.get("data_encrypted", True)
+        self.default_retry = pharmacy_cnf.get("default_retry", 10)
+
         prescription_logs_file = os.path.join(prescription_folder, "logs.log")
         prescription_flow_file = os.path.join(prescription_folder, "automation_flow_config.yml")
         prescription_data_file = os.path.join(prescription_folder, "prescription.json")
@@ -76,17 +82,20 @@ class KrollUploadPrescription:
         self.logging.info(f"Start Over: {start_over}")
 
         self.start_over = start_over
-        self.copy_over_without_strength = config_data["upload_prescription"]["copy_over_without_strength"]
-        self.keep_updating_drugs = config_data["upload_prescription"]["keep_updating_drugs"]
-        # 0 -> full, 1 -> short
-        self.form_length_in_drug_search = config_data["upload_prescription"]["form_length_in_drug_search"][0]
-        self.check_sig_change_needed = config_data["upload_prescription"]["check_sig_change_needed"]
-        self.check_qty_change_needed = config_data["upload_prescription"]["check_qty_change_needed"]
-        self.patient_profile_drug_status = config_data["upload_prescription"]["patient_profile_drug_status"]
-        self.patient_profile_drug_priority = config_data["upload_prescription"]["patient_profile_drug_priority"]
-        self.default_retry = config_data["upload_prescription"]["default_retry"]
 
-        self.wait_for = config_data["wait_for"]
+        upload_pres_cnf = config_data.get("upload_prescription", {})
+        self.search_full_rx_name = upload_pres_cnf.get("search_full_rx_name", False)
+        self.form_length_in_drug_search = upload_pres_cnf.get("form_length_in_drug_search", ["full"])[0]
+        self.check_sig_change_needed = upload_pres_cnf.get("check_sig_change_needed", True)
+        self.check_qty_change_needed = upload_pres_cnf.get("check_qty_change_needed", True)
+        self.patient_profile_drug_status = upload_pres_cnf.get("patient_profile_drug_status", [])
+        self.patient_profile_drug_priority = upload_pres_cnf.get("patient_profile_drug_priority", {})
+        if not self.patient_profile_drug_priority:
+            raise KeyError("`patient_profile_drug_priority` is missing in config file")
+
+        self.wait_for = config_data.get("wait_for", {})
+        if not self.wait_for:
+            raise KeyError("`patient_profile_drug_priority` is missing in config file")
 
         self.flow_config_path = prescription_flow_file
         self.automation_flow = self._load_flow_from_config(start_over)
@@ -415,7 +424,7 @@ class KrollUploadPrescription:
                 if current_screen == "upload_prescription":
                     for _ in range(self.default_retry):
                         self.ui_action.action("esc")
-                        self.ui_action.sleep(self.wait_for["default"])
+                        self.ui_action.sleep()
 
                         current_screen = self._get_current_screen(looking_for=["drop_off", "upload_prescription"])
                         if current_screen == "drop_off":
@@ -868,7 +877,7 @@ class KrollUploadPrescription:
 
                     # if page_num < page_count:
                     #     self.ui_action.ctrl_hotkey("right")
-                    #     self.ui_action.sleep(self.wait_for["default"])
+                    #     self.ui_action.sleep()
 
                 # for _, rx_count in list(page_totals.items())[-2::-1]:
                 #     if not rx_count:
@@ -1372,7 +1381,8 @@ class KrollUploadPrescription:
         rx_status = rx_data.get("Status", "Not-Found")
         searched_with = "generic" if substitution_allowed else "brand"
         rx_name = rx_data.get("GenericName", "") if substitution_allowed else rx_data.get("BrandName", "")
-        rx_name = rx_name.split(" ")[0]
+        if not self.search_full_rx_name:
+            rx_name = rx_name.split(" ")[0]
 
         rx_strength = f"{rx_data.get("Strength", "")}".replace(" ", "")
         rx_strength = self._first_numeric(rx_strength)
@@ -1420,7 +1430,9 @@ class KrollUploadPrescription:
             if not records_available:
                 searched_with = "brand"
                 rx_name = rx_data.get("BrandName", "")
-                rx_name = rx_name.split(" ")[0]
+                if not self.search_full_rx_name:
+                    rx_name = rx_name.split(" ")[0]
+
                 new_rx_name = rx_name if rx_status != "Not-Found" else self._first_word(rx_name)
                 new_rx_search = f"{new_rx_name},{rx_strength}" if rx_strength else new_rx_name
 
@@ -1989,7 +2001,7 @@ class KrollUploadPrescription:
 
             # function to get table data from patient profile
             def _get_patient_filtered_rxs(rx_search) -> tuple[bool, dict]:
-                self.ui_action.sleep(self.wait_for["default"])
+                self.ui_action.sleep()
                 last_screenshot = self.ui_action.screenshot()
                 last_similarity = float(-1.0)
 
@@ -2003,7 +2015,7 @@ class KrollUploadPrescription:
                 for _ in range(2):
                     self.ui_action.action("tab")
                 self.ui_action.action("space")
-                self.ui_action.sleep(self.wait_for["default"])
+                self.ui_action.sleep()
 
                 for _ in range(self.default_retry):
                     current_screenshot = self.ui_action.screenshot()
@@ -2025,7 +2037,7 @@ class KrollUploadPrescription:
 
                     last_similarity = copy.copy(similarity)
                     last_screenshot = current_screenshot.copy()
-                    self.ui_action.sleep(self.wait_for["default"])
+                    self.ui_action.sleep()
 
                 table_of = "patient_drug"
 
@@ -2039,15 +2051,11 @@ class KrollUploadPrescription:
             rx_status = rx_data.get("Status", "Not-Found")
             self.logging.info(f"Rx Status: {rx_status}")
 
-            # filter patient profile using generic name
-            # rx_strength = f"{rx_data["Strength"]}".replace(" ", "").replace("-", "/")
-            # rx_strength = self._first_numeric(rx_strength)
-
-            filtered_with_strength = False
-
             filtered_with = "generic"
             rx_name = rx_data["GenericName"]
-            rx_name = rx_name.split(" ")[0]
+            if not self.search_full_rx_name:
+                rx_name = rx_name.split(" ")[0]
+
             filter_rxs_with = rx_name if rx_status != "Not-Found" else self._first_word(rx_name)
 
             patient_rxs_status, patient_rxs = _get_patient_filtered_rxs(filter_rxs_with)
@@ -2058,7 +2066,9 @@ class KrollUploadPrescription:
 
                 filtered_with = "brand"
                 rx_name = rx_data["BrandName"]
-                rx_name = rx_name.split(" ")[0]
+                if not self.search_full_rx_name:
+                    rx_name = rx_name.split(" ")[0]
+
                 filter_rxs_with_brand = rx_name if rx_status != "Not-Found" else self._first_word(rx_name)
 
                 if filter_rxs_with_brand != filter_rxs_with:
@@ -2209,13 +2219,8 @@ class KrollUploadPrescription:
                         self.logging.info(f"# of Drugs to search after form filter: {search_list.shape[0]}")
 
                         if max_score > 0.5:     # 0.5
-                            # filter using rx-name against drug name
-                            if not (filtered_with_strength or self.copy_over_without_strength):
-                                rx_name += f" {rx_data.get("Strength", "").replace(" ", "")}"
-
                             col_name = "BrandName" if filtered_with == "brand" else "GenericName"
                             unique_drug_names = search_list[col_name].unique()
-                            # method = "full" if asked_combination_drug else "partial"
 
                             rxs_generics_similarity = [
                                 {

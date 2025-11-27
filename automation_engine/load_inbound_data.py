@@ -45,8 +45,13 @@ class CollectInboundData:
         with config_path.open("rb") as f:
             config_data = tomllib.load(f)
 
-        self.pharmacy_id = config_data["pharmacy"]["pharmacy_id"]
-        self.data_encrypted = config_data["pharmacy"]["data_encrypted"]
+        pharmacy_cnf = config_data.get("pharmacy", {})
+        self.pharmacy_id = pharmacy_cnf.get("pharmacy_id", None)
+        if self.pharmacy_id is None:
+            raise KeyError("`pharmacy_id` is missing in config file")
+
+        self.data_encrypted = pharmacy_cnf.get("data_encrypted", True)
+        self.default_retry = pharmacy_cnf.get("default_retry", 10)
 
         self.logging = Logger(logs_file, self.data_encrypted)
         self.logging.info(f"Inbound Storage: {inbound_storage_folder}")
@@ -68,11 +73,15 @@ class CollectInboundData:
             "adjudication_button": []
         }
 
-        self.default_retry = config_data["upload_prescription"]["default_retry"]
-        self.recent_first = config_data["load_inbound"]["recent_first"]
-        self.show_inbound = config_data["load_inbound"]["show_inbound"]
-        self.llm_model_version = config_data["extraction"]["model"]
+        load_inbound_cnf = config_data.get("upload_prescription", {})
+        self.recent_first = load_inbound_cnf.get("recent_first", False)
+        self.show_inbound = load_inbound_cnf.get("show_inbound", "Pending")
+
+
+        self.llm_model_version = config_data.get("extraction", {}).get("model", None)
         self.logging.info(f"LLM Model Version: {self.llm_model_version}")
+        if not self.llm_model_version:
+            raise KeyError("`llm_model_version` is missing in config file")
 
         self.delete_inbound = delete_inbound
         self.inbound_count = inbound_count
@@ -145,6 +154,7 @@ class CollectInboundData:
             self.logging.info(f"Kroll App: {kroll_app}")
             if not kroll_app:
                 self.response_message = "Kroll not found. Please open the application."
+                return False
 
             self.element_pos["kroll_window"] = kroll_app.get('geometry')
             self.ui_action.update_coors(self.element_pos["kroll_window"])
