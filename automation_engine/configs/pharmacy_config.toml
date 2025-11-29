@@ -9,12 +9,10 @@ default_retry = 10
 model = "Server2"
 
 [upload_prescription]
-search_full_rx_name = false
-form_length_in_drug_search = [
-    "full",
-    "short",
-]
-
+full_rx_in_copy_over = false
+full_rx_in_drug_search = false
+fill_rx_date = false
+drug_filter_using_full_form = false
 check_sig_change_needed = true
 check_qty_change_needed = true
 

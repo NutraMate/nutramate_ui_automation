@@ -325,7 +325,15 @@ class CollectInboundData:
                 return False, inbound_documents
 
             self.ui_action.action("enter")
-            self.ui_action.write_text(text=current_doc_path, action="enter")
+
+            for _ in range(self.default_retry):
+                self.ui_action.sleep()
+                current_window = manager.get_active_window_info()
+                current_window_title = current_window.get("title")
+
+                if "Save Print Output As" in current_window_title:
+                    self.ui_action.write_text(text=current_doc_path, action="enter")
+                    break
 
             file_saved = False
             for _ in range(self.default_retry):

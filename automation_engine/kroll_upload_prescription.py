@@ -84,8 +84,10 @@ class KrollUploadPrescription:
         self.start_over = start_over
 
         upload_pres_cnf = config_data.get("upload_prescription", {})
-        self.search_full_rx_name = upload_pres_cnf.get("search_full_rx_name", False)
-        self.form_length_in_drug_search = upload_pres_cnf.get("form_length_in_drug_search", ["full"])[0]
+        self.full_rx_in_copy_over = upload_pres_cnf.get("full_rx_in_copy_over", False)
+        self.full_rx_in_drug_search = upload_pres_cnf.get("full_rx_in_drug_search", False)
+        self.fill_rx_date = upload_pres_cnf.get("fill_rx_date", False)
+        self.drug_filter_using_full_form = upload_pres_cnf.get("drug_filter_using_full_form", False)
         self.check_sig_change_needed = upload_pres_cnf.get("check_sig_change_needed", True)
         self.check_qty_change_needed = upload_pres_cnf.get("check_qty_change_needed", True)
         self.patient_profile_drug_status = upload_pres_cnf.get("patient_profile_drug_status", [])
@@ -118,7 +120,7 @@ class KrollUploadPrescription:
             "adjudication_button": []
         }
 
-        self.rx_comment = "Rx filled by AI;"
+        self.rx_comment = "AI-Filled;"
         self.response_message: str | Exception = ""
         self.status_response: list = []
 
@@ -282,7 +284,7 @@ class KrollUploadPrescription:
                     self.logging.info(f"Step 5 completed successfully: Selected Drug -> {drug_data}.")
                     del step5_details
 
-            # self.automation_flow["process_last_step"] = "selected-drugs"
+            self.automation_flow["process_last_step"] = "selected-drugs"
             # return self._return_response(return_type="info")
 
             # Step 6: Start Adjudication process
@@ -828,7 +830,7 @@ class KrollUploadPrescription:
                         partial_match=True
                     )
 
-                    button = buttons.get("Save", None)
+                    button = buttons.get("Save", {})
                     if button:
                         px, py = self.get_control_midpoint(button)
                         self.ui_action.click_at(px, py)
@@ -1226,12 +1228,17 @@ class KrollUploadPrescription:
 
         # S3.1 Check if there is any pop up for select already generic
         def avoid_generic_equivalent_pop_up():
-            search_for = ["select an option", "product is available"]
+            search_for = ["select an option", "product is available", "use this drug sub"]
             look_in_grids = [1, 2]
             search_result = self._find_words_positions(search_for, look_in_grids)
             search_set = set(search_for)
 
             for w in search_result:
+                if w.get("word") == "use this drug sub":
+                    self.ui_action.action("y")
+                    self.ui_action.sleep()
+                    break
+
                 if w.get("word") in search_set and w.get("positions"):
                     self.ui_action.action("c")
                     self.ui_action.sleep()
@@ -1381,7 +1388,7 @@ class KrollUploadPrescription:
         rx_status = rx_data.get("Status", "Not-Found")
         searched_with = "generic" if substitution_allowed else "brand"
         rx_name = rx_data.get("GenericName", "") if substitution_allowed else rx_data.get("BrandName", "")
-        if not self.search_full_rx_name:
+        if not self.full_rx_in_drug_search:
             rx_name = rx_name.split(" ")[0]
 
         rx_strength = f"{rx_data.get("Strength", "")}".replace(" ", "")
@@ -1430,7 +1437,7 @@ class KrollUploadPrescription:
             if not records_available:
                 searched_with = "brand"
                 rx_name = rx_data.get("BrandName", "")
-                if not self.search_full_rx_name:
+                if not self.full_rx_in_drug_search:
                     rx_name = rx_name.split(" ")[0]
 
                 new_rx_name = rx_name if rx_status != "Not-Found" else self._first_word(rx_name)
@@ -1627,7 +1634,7 @@ class KrollUploadPrescription:
         # Form normalization function
         def form_key(fs: str) -> str:
             fs = str(fs or '')
-            if self.form_length_in_drug_search.lower() == "full":
+            if self.drug_filter_using_full_form:
                 return fs.strip().lower()
             m = re.match(r'[A-Za-z]+', fs)
             return (m.group(0) if m else fs.strip()).lower()
@@ -1791,7 +1798,7 @@ class KrollUploadPrescription:
         # Step 4: Filter by form similarity
         def form_key(fs: str) -> str:
             fs = str(fs or '')
-            if self.form_length_in_drug_search.lower() == "full":
+            if self.drug_filter_using_full_form:
                 return fs.strip().lower()
             m = re.match(r'[A-Za-z]+', fs)
             return (m.group(0) if m else fs.strip()).lower()
@@ -1901,7 +1908,7 @@ class KrollUploadPrescription:
                                     break
 
                             if table_status == "failed":
-                                self.rx_comment += " Failed to read table from generic equivalent;"
+                                self.rx_comment += " GE Table Error;"
 
                             if not table_data:
                                 break
@@ -2053,7 +2060,7 @@ class KrollUploadPrescription:
 
             filtered_with = "generic"
             rx_name = rx_data["GenericName"]
-            if not self.search_full_rx_name:
+            if not self.full_rx_in_copy_over:
                 rx_name = rx_name.split(" ")[0]
 
             filter_rxs_with = rx_name if rx_status != "Not-Found" else self._first_word(rx_name)
@@ -2066,7 +2073,7 @@ class KrollUploadPrescription:
 
                 filtered_with = "brand"
                 rx_name = rx_data["BrandName"]
-                if not self.search_full_rx_name:
+                if not self.full_rx_in_copy_over:
                     rx_name = rx_name.split(" ")[0]
 
                 filter_rxs_with_brand = rx_name if rx_status != "Not-Found" else self._first_word(rx_name)
@@ -2162,6 +2169,7 @@ class KrollUploadPrescription:
                             "DIN": din,
                             "Days": record.get("Days", ""),
                             "Due": record.get("Due", ""),
+                            "Ago": record.get("Ago", ""),
                             "Doctor": record.get("Doctor", ""),
                             "GenericName": drug_db.get("generic_name", ""),
                             "BrandName": drug_db.get("brand_name", ""),
@@ -2315,7 +2323,8 @@ class KrollUploadPrescription:
                                 self.logging.info(f"Selecting row number: {row_num}")
                                 [self.ui_action.action('down') for _ in range(row_num)]
 
-                                msg = f"Copy Overed Rx: ({current_drug["BrandName"]},{current_drug["Strength"]})"
+                                msg = (f"Copy Overed Rx: ({current_drug["BrandName"]},{current_drug["Strength"]}); "
+                                       f"{current_drug["Ago"]} Days Ago")
                                 self.logging.info(msg)
                                 self.rx_comment += f" {msg};"
 
@@ -2331,25 +2340,13 @@ class KrollUploadPrescription:
                                                 f"for {asked_form};")
                     else:
                         tag = "combination" if asked_combination_drug else "non-combination"
-                        self.rx_comment += f" Didn't find any {tag} drugs, matching to {rx_name},{rx_strength};"
+                        self.rx_comment += f" No {tag} drugs, matched to {rx_name},{rx_strength};"
                 else:
                     self.rx_comment += f" All records have `copied` in their status;"
 
         self.ui_action.action("f11")
         current_screen = self._get_current_screen(looking_for=["drop_off"])
         if current_screen == "drop_off":
-
-            # search_for = ["select an option", "product is available"]
-            # look_in_grids = [1, 2]
-            # search_result = self._find_words_positions(search_for, look_in_grids)
-            # search_set = set(search_for)
-            #
-            # for w in search_result:
-            #     if w.get("word") in search_set and w.get("positions"):
-            #         self.ui_action.action("c")
-            #         self.ui_action.sleep()
-            #         break
-
             return True, current_drug
 
         self.response_message = "Something went wrong. Please try again, and if the issue persists, contact support."
@@ -2421,6 +2418,10 @@ class KrollUploadPrescription:
         # ---------- 1.1. Update Quantity, Refills and Days for Nursing  ----------
         if self.patient_info["in_nursing_home"] and not rx_data["PackSize"]:
 
+            msg = "Bubble Pack."
+            self.logging.info(msg)
+            self.rx_comment += f" {msg};"
+
             frequency = rx_data.get("Frequency", 1)
             if not frequency:
                 frequency = 1
@@ -2462,7 +2463,7 @@ class KrollUploadPrescription:
             self.logging.info(f"Same Qty: {same_qty} ({curr_usage["qty"]}, {qty})")
 
             if same_qty and same_days:
-                msg = "Please review SIG."
+                msg = "Review SIG."
                 self.logging.info(msg)
                 self.rx_comment += f" {msg};"
                 change_sig = False
@@ -2531,12 +2532,25 @@ class KrollUploadPrescription:
         for char in rx_status:
             self.ui_action.action(char)
 
-        self.status_response.append(f"{rx_data["DrugName"]}: "
-                                    f"{self.rx_comment.replace("Rx filled by AI;", "").strip()}")
+        if self.fill_rx_date:
+            self.ui_action.action("tab")
+            rx_date = self.pr_data.get("Rx-Date", "")
+            if not rx_date:
+                rx_date = datetime.today().strftime("%d/%m/%Y")
 
-        [self.ui_action.action("tab") for _ in range(2)]
+            if rx_date:
+                rx_date_str = rx_date.replace("/", "")
+                self.ui_action.write_text(text=rx_date_str)
+
+            self.ui_action.action("tab")
+        else:
+            [self.ui_action.action("tab") for _ in range(2)]
+
+        self.status_response.append(f"{rx_data["DrugName"]}: "
+                                    f"{self.rx_comment.replace("AI-Filled;", "").strip()}")
+
         self.ui_action.write_text(self.rx_comment)
-        self.rx_comment = "Rx filled by AI;"
+        self.rx_comment = "AI-Filled;"
         self.ui_action.sleep(self.wait_for["finalize_rx"])
 
         return True

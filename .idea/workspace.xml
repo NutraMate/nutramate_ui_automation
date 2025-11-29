@@ -5,13 +5,10 @@
   </component>
   <component name="ChangeListManager">
     <list default="true" id="f36e48d6-f109-4311-baa2-fc3078bd81b5" name="Changes" comment="">
-      <change beforePath="$PROJECT_DIR$/.idea/UIAutomation.iml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/UIAutomation.iml" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/automation_engine/configs/pharmacy_config.toml" beforeDir="false" afterPath="$PROJECT_DIR$/automation_engine/configs/pharmacy_config.toml" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/automation_engine/kroll_upload_prescription.py" beforeDir="false" afterPath="$PROJECT_DIR$/automation_engine/kroll_upload_prescription.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/automation_engine/load_inbound_data.py" beforeDir="false" afterPath="$PROJECT_DIR$/automation_engine/load_inbound_data.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/prescription_uploader.exe" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/requirements.txt" beforeDir="false" afterPath="$PROJECT_DIR$/requirements.txt" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/run.py" beforeDir="false" afterPath="$PROJECT_DIR$/run.py" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
@@ -40,39 +37,39 @@
     <option name="hideEmptyMiddlePackages" value="true" />
     <option name="showLibraryContents" value="true" />
   </component>
-  <component name="PropertiesComponent"><![CDATA[{
-  "keyToString": {
-    "Python tests.Doctests in pharamcy_doctors (1).executor": "Debug",
-    "Python tests.Doctests in pharamcy_doctors (2).executor": "Run",
-    "Python tests.Doctests in pharamcy_doctors.executor": "Run",
-    "Python.data_security.executor": "Run",
-    "Python.data_security_bulk.executor": "Run",
-    "Python.drug_Strength.executor": "Run",
-    "Python.formulary_data.executor": "Run",
-    "Python.kroll_upload_prescription.executor": "Run",
-    "Python.loader.executor": "Run",
-    "Python.paddleocr_v3.executor": "Run",
-    "Python.run.executor": "Run",
-    "Python.test_csv.executor": "Run",
-    "Python.testf.executor": "Run",
-    "Python.toml_tst.executor": "Run",
-    "RunOnceActivity.ShowReadmeOnStart": "true",
-    "RunOnceActivity.TerminalTabsStorage.copyFrom.TerminalArrangementManager.252": "true",
-    "RunOnceActivity.git.unshallow": "true",
-    "com.intellij.ml.llm.matterhorn.ej.ui.settings.DefaultModelSelectionForGA.v1": "true",
-    "git-widget-placeholder": "release/beta",
-    "junie.onboarding.icon.badge.shown": "true",
-    "last_opened_file_path": "I:/NutraMateAI/UIAutomation",
-    "node.js.detected.package.eslint": "true",
-    "node.js.detected.package.tslint": "true",
-    "node.js.selected.package.eslint": "(autodetect)",
-    "node.js.selected.package.tslint": "(autodetect)",
-    "nodejs_package_manager_path": "npm",
-    "settings.editor.selected.configurable": "com.intellij.pycharm.community.ide.impl.configuration.PythonContentEntriesConfigurable",
-    "to.speed.mode.migration.done": "true",
-    "vue.rearranger.settings.migration": "true"
+  <component name="PropertiesComponent">{
+  &quot;keyToString&quot;: {
+    &quot;Python tests.Doctests in pharamcy_doctors (1).executor&quot;: &quot;Debug&quot;,
+    &quot;Python tests.Doctests in pharamcy_doctors (2).executor&quot;: &quot;Run&quot;,
+    &quot;Python tests.Doctests in pharamcy_doctors.executor&quot;: &quot;Run&quot;,
+    &quot;Python.data_security.executor&quot;: &quot;Run&quot;,
+    &quot;Python.data_security_bulk.executor&quot;: &quot;Run&quot;,
+    &quot;Python.drug_Strength.executor&quot;: &quot;Run&quot;,
+    &quot;Python.formulary_data.executor&quot;: &quot;Run&quot;,
+    &quot;Python.kroll_upload_prescription.executor&quot;: &quot;Run&quot;,
+    &quot;Python.loader.executor&quot;: &quot;Run&quot;,
+    &quot;Python.paddleocr_v3.executor&quot;: &quot;Run&quot;,
+    &quot;Python.run.executor&quot;: &quot;Run&quot;,
+    &quot;Python.test_csv.executor&quot;: &quot;Run&quot;,
+    &quot;Python.testf.executor&quot;: &quot;Run&quot;,
+    &quot;Python.toml_tst.executor&quot;: &quot;Run&quot;,
+    &quot;RunOnceActivity.ShowReadmeOnStart&quot;: &quot;true&quot;,
+    &quot;RunOnceActivity.TerminalTabsStorage.copyFrom.TerminalArrangementManager.252&quot;: &quot;true&quot;,
+    &quot;RunOnceActivity.git.unshallow&quot;: &quot;true&quot;,
+    &quot;com.intellij.ml.llm.matterhorn.ej.ui.settings.DefaultModelSelectionForGA.v1&quot;: &quot;true&quot;,
+    &quot;git-widget-placeholder&quot;: &quot;release/beta&quot;,
+    &quot;junie.onboarding.icon.badge.shown&quot;: &quot;true&quot;,
+    &quot;last_opened_file_path&quot;: &quot;I:/NutraMateAI/UIAutomation&quot;,
+    &quot;node.js.detected.package.eslint&quot;: &quot;true&quot;,
+    &quot;node.js.detected.package.tslint&quot;: &quot;true&quot;,
+    &quot;node.js.selected.package.eslint&quot;: &quot;(autodetect)&quot;,
+    &quot;node.js.selected.package.tslint&quot;: &quot;(autodetect)&quot;,
+    &quot;nodejs_package_manager_path&quot;: &quot;npm&quot;,
+    &quot;settings.editor.selected.configurable&quot;: &quot;com.intellij.pycharm.community.ide.impl.configuration.PythonContentEntriesConfigurable&quot;,
+    &quot;to.speed.mode.migration.done&quot;: &quot;true&quot;,
+    &quot;vue.rearranger.settings.migration&quot;: &quot;true&quot;
   }
-}]]></component>
+}</component>
   <component name="RecentsManager">
     <key name="CopyFile.RECENT_KEYS">
       <recent name="I:\NutraMateAI\UIAutomation\automation_engine" />
@@ -223,7 +220,8 @@
       <updated>1748087159880</updated>
       <workItem from="1764226420244" duration="791000" />
       <workItem from="1764227793094" duration="301000" />
-      <workItem from="1764252862198" duration="7621000" />
+      <workItem from="1764252862198" duration="9198000" />
+      <workItem from="1764427443065" duration="8736000" />
     </task>
     <servers />
   </component>
