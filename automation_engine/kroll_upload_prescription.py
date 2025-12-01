@@ -129,6 +129,12 @@ class KrollUploadPrescription:
             process_start_time = time.time()
             self.logging.info("***** Starting Automation *****")
 
+            missing = [key.replace('-', ' ') for key in ["Patient-Details", "Doctor-Details", "Medicine-Details"]
+                       if not self.pr_data.get(key)]
+            if missing:
+                self.response_message = f"Missing or empty: {', '.join(missing)}"
+                return self._return_response(return_type="error")
+
             # Step 1: Open Kroll software and collect window details
             self.logging.info("Step 1: Open Kroll software and collect window details.")
             step1_details = self.automation_flow["step_1"]
@@ -292,10 +298,32 @@ class KrollUploadPrescription:
             if self.element_pos["adjudication_button"]:
                 px, py = self.element_pos["adjudication_button"]
                 self.ui_action.click_at(px, py)
-                self.ui_action.sleep(2)
+                self.ui_action.sleep()
             else:
                 jd_call = self.pr_data.get("Adjudication-Decision", "ignore").lower()
                 self.response_message = f"Unable to find the button '{jd_call}'."
+                return self._return_response(return_type="error")
+
+            pres_filled = False
+            manager = WinSoftwareManager(keyword="", logger=self.logging)
+            for _ in range(self.default_retry):
+                self.ui_action.sleep()
+                current_window = manager.get_active_window_info()
+                current_window_title = current_window.get("title")
+                self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
+
+                current_window_geom = current_window.get("geometry")
+                if current_window_geom != self.element_pos["kroll_window"]:
+                    is_pop_up = self._check_pop_up_window(labels=["OK"])
+                    if is_pop_up:
+                        continue
+
+                if current_window_geom == self.element_pos["kroll_window"] and "Patient" in current_window_title:
+                    pres_filled = True
+                    break
+
+            if not pres_filled:
+                self.response_message = f"Something went wrong. Unable to verify whether the prescription is filled."
                 return self._return_response(return_type="error")
 
             search_for = ["are you sure?"]
@@ -343,15 +371,24 @@ class KrollUploadPrescription:
         try:
             manager = WinSoftwareManager(keyword="", logger=self.logging)
             all_windows = manager.get_all_titles()
-            kroll_app = manager.get_kroll_window()
-            self.logging.info(f"Kroll App: {kroll_app}")
-            if not kroll_app:
-                self.response_message = "Kroll not found. Please open the application."
-                return False
+            kroll_opened = False
+            for _ in range(self.default_retry):
+                kroll_app = manager.get_kroll_window()
+                self.logging.info(f"Kroll App: {kroll_app}")
+                if not kroll_app:
+                    self.response_message = "Kroll not found. Please open the application."
+                    return False
 
-            self.element_pos["kroll_window"] = kroll_app.get('geometry')
-            self.ui_action.update_coors(self.element_pos["kroll_window"])
-            self.logging.info(f"Kroll window coordinates (x,y,w,h): {self.element_pos["kroll_window"]}")
+                self.element_pos["kroll_window"] = kroll_app.get('geometry')
+                self.ui_action.update_coors(self.element_pos["kroll_window"])
+                self.logging.info(f"Kroll window coordinates (x,y,w,h): {self.element_pos["kroll_window"]}")
+
+                if all(self.element_pos["kroll_window"][2:]):
+                    kroll_opened = True
+                    break
+
+            if not kroll_opened:
+                raise Exception("Unable to open kroll window coordinates. Please try again.")
         except Exception as e:
             self.logging.info(f"Error: {e}")
             self.response_message = "Kroll found but failed to open. Please retry (logged in) or contact support."
@@ -360,47 +397,37 @@ class KrollUploadPrescription:
         # open starting page of Kroll
         win_retrieve_all = "Retrieve All?"
         if self.start_over:
+            x, y, w, h = self.element_pos["kroll_window"]
+            cx = int(x + w / 2)
+            cy = int(y + h / 2)
 
             for _ in range(self.default_retry):
                 self.ui_action.alt_hotkey("x")
                 self.ui_action.sleep()
 
-                if win_retrieve_all in all_windows:
-                    for _ in range(self.default_retry):
-                        x, y, w, h = self.element_pos["kroll_window"]
-                        cx = int(x + w / 2)
-                        cy = int(y + h / 2)
-                        self.ui_action.click_at(cx, cy)
-
-                        current_window = manager.get_active_window_info()
-                        current_window_title = current_window.get("title")
-
-                        self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
-
-                        if current_window_title != win_retrieve_all:
-                            continue
-
-                        buttons = self.filter_controls_by_text(
-                            current_window.get("window_content", []),
-                            labels=["No"],
-                            partial_match=True
-                        )
-
-                        for _, button in buttons.items():
-                            if button:
-                                px, py = self.get_control_midpoint(button)
-                                self.ui_action.click_at(px, py)
-                                break
-
-                        self.ui_action.sleep()
-                        manager = WinSoftwareManager(keyword="", logger=self.logging)
-                        all_windows = manager.get_all_titles()
-                        break
+                self.ui_action.click_at(cx, cy)
+                self.ui_action.sleep()
 
                 current_window = manager.get_active_window_info()
                 current_window_title = current_window.get("title")
-
                 self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
+
+                current_window_geom = current_window.get("geometry")
+                if current_window_geom != self.element_pos["kroll_window"]:
+
+                    buttons = self.filter_controls_by_text(
+                        current_window.get("window_content", []),
+                        labels=["No", "OK"],
+                        partial_match=True
+                    )
+
+                    for _, button in buttons.items():
+                        if button:
+                            px, py = self.get_control_midpoint(button)
+                            self.ui_action.click_at(px, py)
+                            break
+
+                    continue
 
                 if "Start Screen" in current_window_title:
                     return True
@@ -1081,29 +1108,21 @@ class KrollUploadPrescription:
         if not sub_step_status:
             return False
         self.logging.info(f"Existed RX: {existed_rx}")
-
-        is_pop_up = self._check_pop_up_window(labels=["OK"])
-        if is_pop_up:
-            msg = f"{rx_data['BrandName']} — Due to warning/message unable to process further."
-            self.logging.info(msg)
-            self.response_message = msg
-
-            return False
-
+        
         # check for RX already copied
-        # search_for = ["a refill/copy to new todo item already exists for this rx"]
-        # look_in_grids = [1, 2]
-        # search_result = self._find_words_positions(search_for, look_in_grids)
-        # search_set = set(search_for)
-        #
-        # for w in search_result:
-        #     if w.get("word") in search_set and w.get("positions"):
-        #         msg = f"{rx_data['BrandName']} — Refill/Copy already exists for this Rx."
-        #         self.logging.info(msg)
-        #         self.response_message = msg
-        #
-        #         self.ui_action.action("space")
-        #         return False
+        search_for = ["a refill/copy to new todo item already exists for this rx"]
+        look_in_grids = [1, 2]
+        search_result = self._find_words_positions(search_for, look_in_grids)
+        search_set = set(search_for)
+
+        for w in search_result:
+            if w.get("word") in search_set and w.get("positions"):
+                msg = f"{rx_data['BrandName']} — Refill/Copy already exists for this Rx."
+                self.logging.info(msg)
+                self.response_message = msg
+
+                self.ui_action.action("space")
+                return False
 
         if existed_rx:
             doc_similarity = 0.00
@@ -1228,17 +1247,12 @@ class KrollUploadPrescription:
 
         # S3.1 Check if there is any pop up for select already generic
         def avoid_generic_equivalent_pop_up():
-            search_for = ["select an option", "product is available", "use this drug sub"]
+            search_for = ["select an option", "product is available"]
             look_in_grids = [1, 2]
             search_result = self._find_words_positions(search_for, look_in_grids)
             search_set = set(search_for)
 
             for w in search_result:
-                if w.get("word") == "use this drug sub":
-                    self.ui_action.action("y")
-                    self.ui_action.sleep()
-                    break
-
                 if w.get("word") in search_set and w.get("positions"):
                     self.ui_action.action("c")
                     self.ui_action.sleep()
@@ -2500,6 +2514,8 @@ class KrollUploadPrescription:
 
         self.ui_action.ctrl_hotkey("a")
         self.ui_action.write_text(text=qty)
+        self.ui_action.action("tab")
+        self.ui_action.sleep(0.5)
 
         if len(self.element_pos["auth_qty"]):
             px, py = self.element_pos["auth_qty"]

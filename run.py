@@ -188,7 +188,7 @@ if __name__ == "__main__":
 
     # ---- Action-specific knobs -------------------------------------------- #
     # Upload
-    UPLOAD_PATH = r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\Nov 19\DN55.pdf"
+    UPLOAD_PATH = r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\Nov 29\DQ4.pdf"
     # UPLOAD_PATH = r"C:\Users\parag\AppData\Roaming\NutraMate\storage\NBLY\Ewktl.pdf"
 
     # Batch (space-separated folders after --folders)
@@ -197,7 +197,7 @@ if __name__ == "__main__":
         r"C:\data\prescriptions\p2",
         r"D:\more\prescriptions\p3",
     ]
-    START_OVER = False  # False -> adds --no-start-over
+    START_OVER = True  # False -> adds --no-start-over
 
     # Collect
     INBOUND = None  # e.g. r"C:\Users\...\NutraMate\inbound_storage"
