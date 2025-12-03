@@ -334,7 +334,9 @@ class KrollUploadPrescription:
                 button = buttons["Fill Later"]
                 if not button:
                     pres_filled = True
-                    self.status_response.insert(0, "Unable to verify whether the prescription is filled; ")
+                    # self.status_response.insert(
+                    #     0, "Unable to verify whether the prescription is filled; "
+                    # )
                     break
 
                 current_window_geom = current_window.get("geometry")
@@ -875,6 +877,7 @@ class KrollUploadPrescription:
                         self.ui_action.click_at(px, py)
                         continue
 
+                    self.ui_action.sleep()
                     x, y, w, h = self.element_pos["kroll_window"]
                     cx = int(x + w / 2)
                     cy = int(y + h / 2)
