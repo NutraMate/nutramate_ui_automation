@@ -304,6 +304,19 @@ class KrollUploadPrescription:
                 self.response_message = f"Unable to find the button '{jd_call}'."
                 return self._return_response(return_type="error")
 
+            search_for = ["are you sure?"]
+            look_in_grids = [1]
+            search_result = self._find_words_positions(search_for, look_in_grids)
+            search_set = set(search_for)
+
+            for w in search_result:
+                if w.get("word") in search_set and w.get("positions"):
+                    message = f"A refill/copy to new todo item already exists for this Rx"
+                    self.logging.info(message)
+                    self.ui_action.action("left")
+                    self.ui_action.action("space")
+                    self.ui_action.sleep()
+
             pres_filled = False
             manager = WinSoftwareManager(keyword="", logger=self.logging)
             for _ in range(self.default_retry):
@@ -311,6 +324,18 @@ class KrollUploadPrescription:
                 current_window = manager.get_active_window_info()
                 current_window_title = current_window.get("title")
                 self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
+
+                buttons = self.filter_controls_by_text(
+                    current_window.get("window_content", []),
+                    labels=["Fill Later"],
+                    partial_match=True,
+
+                )
+                button = buttons["Fill Later"]
+                if not button:
+                    pres_filled = True
+                    self.status_response.insert(0, "Unable to verify whether the prescription is filled; ")
+                    break
 
                 current_window_geom = current_window.get("geometry")
                 if current_window_geom != self.element_pos["kroll_window"]:
@@ -325,19 +350,6 @@ class KrollUploadPrescription:
             if not pres_filled:
                 self.response_message = f"Something went wrong. Unable to verify whether the prescription is filled."
                 return self._return_response(return_type="error")
-
-            search_for = ["are you sure?"]
-            look_in_grids = [1]
-            search_result = self._find_words_positions(search_for, look_in_grids)
-            search_set = set(search_for)
-
-            for w in search_result:
-                if w.get("word") in search_set and w.get("positions"):
-                    message = f"A refill/copy to new todo item already exists for this Rx"
-                    self.logging.info(message)
-                    self.ui_action.action("left")
-                    self.ui_action.action("space")
-                    self.ui_action.sleep()
 
             process_end_time = time.time() - process_start_time
             self.logging.info(f"Process completed in {process_end_time} seconds.")
@@ -1588,6 +1600,9 @@ class KrollUploadPrescription:
             result = drug_forms.resolve_drug_form(rc_form)
             rc_form = result.standard_form
 
+            drug_generic = ""
+            drug_brand = ""
+
             if drug_db:
                 rc_strength = rc_strength or drug_db.get("strength", "")
                 drug_generic = drug_db.get("generic_name", "")
@@ -1595,11 +1610,13 @@ class KrollUploadPrescription:
             else:
                 missing_dins.append(din)
 
-                fallback_db = pharmacy_drugs.search_by_generic(self.pharmacy_id, record["GenericName"])
-                drug_generic = fallback_db[0].get("generic_name", "") if fallback_db else ""
+                if record.get("GenericName"):
+                    fallback_db = pharmacy_drugs.search_by_generic(self.pharmacy_id, record["GenericName"])
+                    drug_generic = fallback_db[0].get("generic_name", "") if fallback_db else ""
 
-                fallback_db = pharmacy_drugs.search_by_brand(self.pharmacy_id, record["BrandName"])
-                drug_brand = fallback_db[0].get("brand_name", "") if fallback_db else ""
+                if record.get("BrandName"):
+                    fallback_db = pharmacy_drugs.search_by_brand(self.pharmacy_id, record["BrandName"])
+                    drug_brand = fallback_db[0].get("brand_name", "") if fallback_db else ""
 
             records.append({
                 "DIN": din,

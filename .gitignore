@@ -54,7 +54,7 @@ coverage.xml
 .pytest_cache/
 cover/
 sample/
-current_window.txt
+current_window_old.txt
 
 # Translations
 *.mo
