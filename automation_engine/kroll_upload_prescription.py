@@ -1591,17 +1591,17 @@ class KrollUploadPrescription:
         records = []
         missing_dins = []
 
-        for key, record in table_data.items():
+        for record in table_data.values():
             din = re.sub(r"\D", "", str(record["DIN"])).zfill(8)
-            # table_data[key]["DIN"] = din
 
             db_records = pharmacy_drugs.get_by_din(self.pharmacy_id, din)
-            drug_db = next((r for r in db_records if not r["is_active"]), db_records[0] if db_records else {})
+            drug_db = next((r for r in db_records if r.get("is_active")), db_records[0] if db_records else {})
 
             rc_strength = record["Strength"]
             rc_form = record["Form"] or drug_db.get("form", "")
-            result = drug_forms.resolve_drug_form(rc_form)
-            rc_form = result.standard_form
+            if rc_form:
+                result = drug_forms.resolve_drug_form(rc_form)
+                rc_form = result.standard_form
 
             drug_generic = ""
             drug_brand = ""
@@ -1626,7 +1626,7 @@ class KrollUploadPrescription:
                 "GenericName": drug_generic,
                 "BrandName": drug_brand,
                 "Strength": rc_strength,
-                "Form": rc_form,
+                "Form": "TAB (Tablet)" if "caplet" in rc_form.lower() else rc_form,
                 "Pack Size": record["Pack Size"],
                 "OnHand": record["On Hand"],
                 "CombinationDrug": self.is_combination_drug(drug_generic, rc_strength)
@@ -1651,6 +1651,16 @@ class KrollUploadPrescription:
         if search_list.empty:
             search_list = drugs_df.copy()
 
+        # Normalize OnHand values to numeric (empty becomes 0)
+        search_list["OnHand"] = pd.to_numeric(
+            search_list["OnHand"].astype(str).str.replace(",", "").str.strip(),
+            errors="coerce"
+        ).fillna(0)
+
+        # Normalize HCL in drug names
+        search_list['GenericName'] = search_list['GenericName'].apply(self.normalize_hcl)
+        search_list['BrandName'] = search_list['BrandName'].apply(self.normalize_hcl)
+
         # Determine search column and weights
         if not substitution_allowed and searched_with == "brand":
             col_name = "BrandName"
@@ -1663,6 +1673,7 @@ class KrollUploadPrescription:
             weight_name, weight_strength, weight_form = 0.40, 0.40, 0.20
             self.logging.info("Using GENERIC search: Name=40%, Strength=40%, Form=20%")
 
+        asked_name = self.normalize_hcl(asked_name)
         asked_form = new_rx.get("form")
 
         # Form normalization function
@@ -1691,7 +1702,7 @@ class KrollUploadPrescription:
                 (search_list["FormSimilarity"] * weight_form)
         )
 
-        self.logging.info(f"\nComposite Scores:")
+        self.logging.info("\nComposite Scores:")
         for idx, row in search_list.iterrows():
             self.logging.info(
                 f"DIN {row['DIN']}: Score={row['CompositeScore']:.4f} "
@@ -1705,24 +1716,19 @@ class KrollUploadPrescription:
 
         self.logging.info(f"\nTop candidates (score >= {max_score - 0.01:.4f}):")
         self.logging.info(
-            f"{top_candidates[['DIN', col_name, 'Strength', 'Form', 'CompositeScore', 'OnHand']].to_markdown()}")
+            f"{top_candidates[['DIN', col_name, 'Strength', 'Form', 'CompositeScore', 'OnHand']].to_markdown()}"
+        )
 
         # Select drug with maximum OnHand from top candidates
-        top_candidates["OnHandNumeric"] = pd.to_numeric(
-            top_candidates["OnHand"].astype(str).str.replace(",", "").str.strip(),
-            errors="coerce"
-        ).fillna(0)
-
-        selected_drug = top_candidates.loc[top_candidates["OnHandNumeric"].idxmax()].to_dict()
+        selected_drug = top_candidates.loc[top_candidates["OnHand"].idxmax()].to_dict()
 
         self.logging.info(
             f"\nSelected: DIN={selected_drug['DIN']}, {col_name}={selected_drug[col_name]}, "
-            f"Score={selected_drug['CompositeScore']:.4f}, OnHand={selected_drug['OnHandNumeric']:.0f}"
+            f"Score={selected_drug['CompositeScore']:.4f}, OnHand={selected_drug['OnHand']:.0f}"
         )
 
         # Find row number in original table_data
-        for rc_idx, key in enumerate(table_data):
-            rc = table_data[key]
+        for rc_idx, (key, rc) in enumerate(table_data.items()):
             if rc["DIN"] == selected_drug["DIN"] and rc["Pack Size"] == selected_drug["Pack Size"]:
                 return rc_idx
 
@@ -2195,6 +2201,11 @@ class KrollUploadPrescription:
                                 elif sim_score > 0.6:
                                     d_rc_status = closet_status
 
+                        rx_form = drug_db.get("form", "")
+                        drug_names = (drug_db.get("generic_name", "") + drug_db.get("brand_name", "")).lower()
+                        if "ramipril" in drug_names:
+                            rx_form = "TAB"
+
                         rx_row = {
                             "Status": d_status,
                             "SRef": d_rc_status,
@@ -2208,7 +2219,7 @@ class KrollUploadPrescription:
                             "GenericName": drug_db.get("generic_name", ""),
                             "BrandName": drug_db.get("brand_name", ""),
                             "Strength": drug_db.get("strength", ""),
-                            "Form": drug_db.get("form", ""),
+                            "Form": rx_form,
                             "Route": drug_db.get("route", ""),
                             "Active": drug_db.get("is_active", False),
                         }
@@ -2243,8 +2254,15 @@ class KrollUploadPrescription:
                     self.logging.info(f"# of Drugs to search: {search_list.shape[0]}")
 
                     if not search_list.empty:
+                        # Apply to dataframe columns
+                        rx_name = self.normalize_hcl(rx_name)
+                        search_list['GenericName'] = search_list['GenericName'].apply(self.normalize_hcl)
+                        search_list['BrandName'] = search_list['BrandName'].apply(self.normalize_hcl)
+
                         # filter using form
-                        asked_form = rx_data.get("Form", "").split("(")[0]
+                        asked_form = rx_data.get("Form", "")
+                        asked_form = asked_form.split("(")[0]
+
                         unique_forms = search_list["Form"].unique()
                         rxs_forms_similarity = [
                             {uq_rx_form: self._words_similarity(uq_rx_form, asked_form, "Form")}
@@ -2260,7 +2278,7 @@ class KrollUploadPrescription:
                         search_list = search_list[search_list["Form"].isin(top_forms)]
                         self.logging.info(f"# of Drugs to search after form filter: {search_list.shape[0]}")
 
-                        if max_score > 0.5:     # 0.5
+                        if max_score > 0.5:
                             col_name = "BrandName" if filtered_with == "brand" else "GenericName"
                             unique_drug_names = search_list[col_name].unique()
 
@@ -3018,3 +3036,10 @@ class KrollUploadPrescription:
         s_comb = bool(re.search(r'\d+/\d+', cleaned))
 
         return any((g_comb, s_comb))    # classify_fixed_dose_combo(st_name, gn_name, self.logging)
+
+    @staticmethod
+    def normalize_hcl(value):
+        """Convert HCL to Hydrochloride (case insensitive)"""
+        if pd.isna(value):
+            return value
+        return re.sub(r'\bHCL\b', 'Hydrochloride', str(value), flags=re.IGNORECASE)
