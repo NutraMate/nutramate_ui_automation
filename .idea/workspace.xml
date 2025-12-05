@@ -8,6 +8,7 @@
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/automation_engine/kroll_upload_prescription.py" beforeDir="false" afterPath="$PROJECT_DIR$/automation_engine/kroll_upload_prescription.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/prescription_uploader.exe" beforeDir="false" afterPath="$PROJECT_DIR$/prescription_uploader.exe" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/run.py" beforeDir="false" afterPath="$PROJECT_DIR$/run.py" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
@@ -223,7 +224,7 @@
       <workItem from="1764474407762" duration="13339000" />
       <workItem from="1764729646567" duration="8282000" />
       <workItem from="1764776626890" duration="1836000" />
-      <workItem from="1764826003341" duration="6714000" />
+      <workItem from="1764826003341" duration="13166000" />
     </task>
     <servers />
   </component>

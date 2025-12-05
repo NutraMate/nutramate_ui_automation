@@ -384,7 +384,6 @@ class KrollUploadPrescription:
         # open kroll software
         try:
             manager = WinSoftwareManager(keyword="", logger=self.logging)
-            all_windows = manager.get_all_titles()
             kroll_opened = False
             for _ in range(self.default_retry):
                 kroll_app = manager.get_kroll_window()
@@ -409,7 +408,6 @@ class KrollUploadPrescription:
             return False
 
         # open starting page of Kroll
-        win_retrieve_all = "Retrieve All?"
         if self.start_over:
             x, y, w, h = self.element_pos["kroll_window"]
             cx = int(x + w / 2)
@@ -853,6 +851,29 @@ class KrollUploadPrescription:
                     current_window_title = current_window.get("title")
                     self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
 
+                    all_windows = manager.get_all_titles()
+                    scan_wins = [win for win in all_windows if "Scan Image" in win]
+                    self.logging.info(f"Scan Image Windows: {scan_wins}")
+                    scan_win = scan_wins[0] if scan_wins else None
+
+                    if "Scan Image" in current_window_title:
+                        buttons = self.filter_controls_by_text(
+                            current_window.get("window_content", []),
+                            labels=["Save"],
+                            partial_match=True
+                        )
+
+                        button = buttons.get("Save", {})
+                        if button:
+                            px, py = self.get_control_midpoint(button)
+                            self.ui_action.click_at(px, py)
+                            continue
+
+                    elif scan_win:
+                        manager = WinSoftwareManager(keyword=scan_win, logger=self.logging)
+                        manager.open_software()
+                        continue
+
                     buttons = self.filter_controls_by_text(
                         current_window.get("window_content", []),
                         labels=["Don't Use This Image"],
@@ -864,24 +885,6 @@ class KrollUploadPrescription:
                         rx_saved = True
                         self.ui_action.sleep()
                         break
-
-                    buttons = self.filter_controls_by_text(
-                        current_window.get("window_content", []),
-                        labels=["Save"],
-                        partial_match=True
-                    )
-
-                    button = buttons.get("Save", {})
-                    if button:
-                        px, py = self.get_control_midpoint(button)
-                        self.ui_action.click_at(px, py)
-                        continue
-
-                    self.ui_action.sleep()
-                    x, y, w, h = self.element_pos["kroll_window"]
-                    cx = int(x + w / 2)
-                    cy = int(y + h / 2)
-                    self.ui_action.click_at(cx, cy)
 
             self.logging.info(f"[ATTACH Rx] Prescription Saved.")
 
