@@ -683,9 +683,17 @@ class KrollUploadPrescription:
 
         elif current_screen == "doctor_search_list":
             table_of = "doctor"
-            record_available = self._check_records_availabiltiy(table_of)
+            records_available = self._check_records_availabiltiy(table_of)
 
-            if record_available:
+            if not records_available:
+                self.ui_action.ctrl_hotkey("a")
+                self.ui_action.action("enter")
+                self.ui_action.sleep()
+                records_available = self._check_records_availabiltiy(table_of)
+                if not records_available:
+                    self.ui_action.ctrl_hotkey("a")
+
+            if records_available:
                 phone = self.pr_data["Doctor-Details"]["First-Name"].lower()
                 address = self.pr_data["Doctor-Details"]["First-Name"].lower()
                 search_record = {
