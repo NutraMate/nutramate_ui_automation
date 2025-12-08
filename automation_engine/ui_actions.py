@@ -43,8 +43,8 @@ class UIAction:
             pyautogui.write(str(text))
 
         if action:
-            self.sleep(1)
             pyautogui.press(action)
+            self.sleep()
 
     def move_cursor_at(self, x, y):
         x, y = int(x), int(y)
@@ -102,6 +102,6 @@ class UIAction:
         for _ in range(loop):
             self.action('down')
 
-    def sleep(self, sec) -> None:
+    def sleep(self, sec: int | float = 1) -> None:
         self.logger.info(f"Waiting for {sec} sec")
         time.sleep(sec)

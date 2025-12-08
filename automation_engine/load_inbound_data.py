@@ -45,8 +45,13 @@ class CollectInboundData:
         with config_path.open("rb") as f:
             config_data = tomllib.load(f)
 
-        self.pharmacy_id = config_data["pharmacy"]["pharmacy_id"]
-        self.data_encrypted = config_data["pharmacy"]["data_encrypted"]
+        pharmacy_cnf = config_data.get("pharmacy", {})
+        self.pharmacy_id = pharmacy_cnf.get("pharmacy_id", None)
+        if self.pharmacy_id is None:
+            raise KeyError("`pharmacy_id` is missing in config file")
+
+        self.data_encrypted = pharmacy_cnf.get("data_encrypted", True)
+        self.default_retry = pharmacy_cnf.get("default_retry", 10)
 
         self.logging = Logger(logs_file, self.data_encrypted)
         self.logging.info(f"Inbound Storage: {inbound_storage_folder}")
@@ -60,18 +65,29 @@ class CollectInboundData:
         self.work_id_path = os.path.join(work_storage_folder, self.work_id)
 
         self.ui_action = UIAction(self.logging)
+        kr_w, kr_h = self.ui_action.screen_size
 
-        self.kr_x, self.kr_y = 0, 0
-        self.kr_w, self.kr_h = self.ui_action.screen_size
+        self.element_pos = {
+            "kroll_window": [0, 0, kr_w, kr_h],  # x, y, w, h,
+            "disp_qty": [],
+            "adjudication_button": []
+        }
 
-        self.default_retry = config_data["upload_prescription"]["default_retry"]
-        self.recent_first = config_data["load_inbound"]["recent_first"]
-        self.llm_model_version = config_data["extraction"]["model"]
+        load_inbound_cnf = config_data.get("upload_prescription", {})
+        self.recent_first = load_inbound_cnf.get("recent_first", False)
+        self.show_inbound = load_inbound_cnf.get("show_inbound", "Pending")
+
+
+        self.llm_model_version = config_data.get("extraction", {}).get("model", None)
         self.logging.info(f"LLM Model Version: {self.llm_model_version}")
+        if not self.llm_model_version:
+            raise KeyError("`llm_model_version` is missing in config file")
 
         self.delete_inbound = delete_inbound
         self.inbound_count = inbound_count
         self.session = prescription_extraction.build_session()
+
+        self.response_message: str | Exception = self.work_id
 
     # -------------------- Small helpers --------------------
 
@@ -105,117 +121,98 @@ class CollectInboundData:
 
             # Step 1
             self.logging.info("Step 1: Open Kroll software and collect window details.")
-            step_status, step_message = self._step1__open_kroll_window()
-            if not step_status:
-                return self._return_response(step_message, return_type="error")
+            opened_kroll = self._step1__open_kroll_window()
+            if not opened_kroll:
+                return self._return_response(return_type="error")
             self.logging.info("Step 1 Completed!")
 
             # Step 2
             self.logging.info("Step 2: Load Inbound data.")
-            step_status, step_message, pres_documents = self._step2__load_inbound_docs()
-            if not step_status:
-                return self._return_response(step_message, return_type="error")
+            step_status, pres_documents = self._step2__load_inbound_docs()
             self.logging.info(f"Number of prescriptions found: {len(pres_documents)}")
+            self._delete_inbound_documents()
+            if not step_status:
+                return self._return_response(return_type="error")
+
             self.logging.info("Step 2 Completed!")
 
             process_end_time = time.time() - process_start_time
             self.logging.info(f"Process completed in {process_end_time} seconds.")
-            return self._return_response(self.work_id, return_type="info")
+            return self._return_response(return_type="info")
         except Exception as e:
-            return self._return_response(e, return_type="error")
+            self.response_message = e
+            return self._return_response(return_type="error")
 
     # -------------------- Step 1 --------------------
 
-    def _step1__open_kroll_window(self) -> tuple[bool, str]:
+    def _step1__open_kroll_window(self) -> bool:
 
-        def _open_kroll():
-
+        # open kroll software
+        try:
             manager = WinSoftwareManager(keyword="", logger=self.logging)
-
-            sub_step_status, sub_step_message = manager.check_screen_settings()
-            if not sub_step_status:
-                return sub_step_status, sub_step_message
-
-            apps = manager.get_all_titles()
-            pattern = re.compile(r'^\d+-.*')
-            filtered_apps = [app for app in apps if pattern.match(app)]
-            self.logging.info(f"Filtered applications: {filtered_apps}")
-            kroll_app = filtered_apps[0] if filtered_apps else None
-
+            kroll_app = manager.get_kroll_window()
+            self.logging.info(f"Kroll App: {kroll_app}")
             if not kroll_app:
-                return False, "Kroll not found. Please open the application."
+                self.response_message = "Kroll not found. Please open the application."
+                return False
 
-            # Activate window, center, and cache geometry
-            manager = WinSoftwareManager(keyword=kroll_app, logger=self.logging)
-            try:
-                hwnd = manager.open_software()
-                manager.center_window(hwnd)
-                (starting_coors, window_size) = manager.get_window_geometry(hwnd)
-
-                self.kr_x, self.kr_y = starting_coors
-                self.kr_w, self.kr_h = window_size
-
-                self.ui_action.update_coors([self.kr_x, self.kr_y, self.kr_w, self.kr_h])
-                self.logging.info(f"Kroll window coordinates: {((self.kr_x, self.kr_y), (self.kr_w, self.kr_h))}")
-                return True, ""
-            except Exception as e:
-                self.logging.info(f"Error: {e}")
-                return False, "Kroll found but failed to open. Please retry or contact support."
-
-        ok, msg = _open_kroll()
-        if not ok:
-            return ok, msg
+            self.element_pos["kroll_window"] = kroll_app.get('geometry')
+            self.ui_action.update_coors(self.element_pos["kroll_window"])
+            self.logging.info(f"Kroll window coordinates (x,y,w,h): {self.element_pos["kroll_window"]}")
+        except Exception as e:
+            self.logging.info(f"Error: {e}")
+            self.response_message = "Kroll found but failed to open. Please retry (logged in) or contact support."
+            return False
 
         for _ in range(self.default_retry):
             self.ui_action.alt_hotkey("x")
-            self.ui_action.sleep(1)
-            current_screen = self._get_current_screen(looking_for=["kroll_screen"], retry=1)
-            if current_screen == "kroll_screen":
-                return True, ""
+            self.ui_action.sleep()
 
-            _open_kroll()
+            current_window = manager.get_active_window_info()
+            current_window_title = current_window.get("title")
 
-            search_for = ["retrieve all"]
-            look_in_grids = [1]
-            search_result = self._find_words_positions(search_for, look_in_grids)
+            self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
 
-            for word in search_result:
-                if word["word"] in search_for and len(word["positions"]):
-                    px, py = word["positions"][0]["pos_details"]["position"]
-                    px += self.kr_x
-                    py += self.kr_y
+            if "Start Screen" in current_window_title:
+                return True
 
-                    self.ui_action.click_at(px, py)
-                    self.ui_action.action("n")
+        self.response_message = ("Start screen (Alt+X) could not be opened. "
+                                 "Close any pop-ups, and if Kroll is stuck, end it from Task Manager and restart. "
+                                 "After that, run the automation again.")
 
-        error_message = ("Start screen (Alt+X) could not be opened. "
-                         "Close any pop-ups, and if Kroll is stuck, end it from Task Manager and restart. "
-                         "After that, run the automation again.")
-        return False, error_message
+        return False
 
     # -------------------- Step 2 --------------------
 
-    def _step2__load_inbound_docs(self) -> tuple[bool, str, list]:
-        step_status = False
+    def _step2__load_inbound_docs(self) -> tuple[bool, list]:
         inbound_documents: list[str] = []
+
+        # Select inbound on Alt+X page
+        manager = WinSoftwareManager(keyword="", logger=self.logging)
+        current_window = manager.get_active_window_info()
+        current_window_title = current_window.get("title")
+        self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
 
         # Select inbound on Alt+X page
         inbound_pos = self._find_first_position(["inbound docs"], [2])
         if not inbound_pos:
-            return step_status, "Unable to find upload inbound documents button.", inbound_documents
+            self.response_message = "Unable to find upload inbound documents button."
+            return False, inbound_documents
 
         self.logging.info(f"Found inbound documents button @ {inbound_pos}")
         pos_x, pos_y = inbound_pos
-        self.ui_action.click_at(pos_x + self.kr_x, pos_y + self.kr_y)
-        self.ui_action.sleep(1)
+        pos_x += self.element_pos["kroll_window"][0]
+        pos_y += self.element_pos["kroll_window"][1]
+        self.ui_action.click_at(pos_x, pos_y)
 
         # Select pending documents only
         self.ui_action.ctrl_hotkey("s")
         self.ui_action.ctrl_hotkey("a")
         self.ui_action.action("backspace")
-        self._type_text("pending")
+        self._type_text(self.show_inbound)
         self.ui_action.action("enter")
-        for _ in range(3):  # 4 for other than pending (3)
+        itr = 3 if self.show_inbound == "Pending" else 4
+        for _ in range(itr):  # 4 for other than pending (3)
             self.ui_action.action("tab")
 
         # Ensure correct sorting of pending list
@@ -233,7 +230,8 @@ class CollectInboundData:
         coordinate = [dx, dy, dxx, dyy]
         self.logging.info(f"Date Description Coordinates: {coordinate}")
         if any([point is None for point in coordinate]):
-            return step_status, "Unable to find date description coordinates.", inbound_documents
+            self.response_message = "Unable to find date description coordinates."
+            return False, inbound_documents
         self.logging.info(f"Date Coordinates: {date_pos}")
 
         screenshot = self.ui_action.screenshot()
@@ -248,65 +246,129 @@ class CollectInboundData:
         )
         if change_order:
             pos_x, pos_y = date_pos
-            self.ui_action.click_at(pos_x + self.kr_x, pos_y + self.kr_y)
-            self.ui_action.sleep(1)
+            pos_x += self.element_pos["kroll_window"][0]
+            pos_y += self.element_pos["kroll_window"][1]
+            self.ui_action.click_at(pos_x, pos_y)
+            self.ui_action.sleep()
 
         # Work item folder
         os.makedirs(self.work_id_path, exist_ok=True)
         self.logging.info(f"Created work item: {self.work_id_path}")
 
-        number_of_docs = 0
         doc_ix = 1
+        number_of_docs = 0
+        doc_visited = 0
+        start_point = 0
+
+        manager = WinSoftwareManager(keyword="", logger=self.logging)
+
         while True:
+
             # Random name for the document
             current_doc_path = os.path.join(self.inbound_storage_folder, f"{self._generate_random_name()}.pdf")
-            self.ui_action.sleep(2)
 
             # Print to Microsoft Print to PDF
             self.ui_action.ctrl_hotkey("p")
-            self.ui_action.sleep(1)
-            self._type_text("micro")
+            printer_option_opened = False
+            for _ in range(self.default_retry):
+                self.ui_action.sleep()
+                current_window = manager.get_active_window_info()
+                current_window_title = current_window.get("title")
+                self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
 
-            def _printer_selected():
-                response = self._find_words_positions(["microsoft print to pdf"], [1])
-                return any(w["positions"] for w in response)
+                if current_window.get("geometry") == self.element_pos["kroll_window"]:
+                    continue
 
-            if not self._wait_for(_printer_selected, retries=self.default_retry):
-                return step_status, ("Unable to select `Microsoft Print to PDF`, "
-                                     "ensure required package ins installed."), inbound_documents
+                if "Print" in current_window_title:
+                    printer_option_opened = True
+                    break
 
-            # Print document
+            if not printer_option_opened:
+                self.response_message = "unable to open printer option, please try again"
+                return False, inbound_documents
+
+            self._type_text("Microsoft Print")
+
+            ms_pdf = False
+            for _ in range(self.default_retry):
+                if ms_pdf:
+                    break
+
+                self.ui_action.sleep()
+                current_window = manager.get_active_window_info()
+                buttons = self.filter_controls_by_text(
+                    current_window.get("window_content", []),
+                    labels=["Microsoft Print To PDF"],
+                    partial_match=True
+                )
+
+                for _, button in buttons.items():
+                    if button:
+                        ms_pdf = True
+
+            if not ms_pdf:
+                current_window = manager.get_active_window_info()
+                buttons = self.filter_controls_by_text(
+                    current_window.get("window_content", []),
+                    labels=["Cancel", "OK"],
+                    partial_match=True
+                )
+
+                for _, button in buttons.items():
+                    if button:
+                        px, py = self.get_control_midpoint(button)
+                        self.ui_action.click_at(px, py)
+                        break
+
+                self.response_message = ("Unable to select `Microsoft Print to PDF`, "
+                                         "ensure required package ins installed.")
+                return False, inbound_documents
+
             self.ui_action.action("enter")
-            self.ui_action.sleep(1)
-            self.ui_action.write_text(text=current_doc_path, action="enter")
-            self.ui_action.sleep(1)
 
-            # Confirm overwrite (if dialog appears)
-            res = self._find_words_positions(["confirm save as"], [1])
-            self.logging.info(f"Confirm Save as: {len(res) == 0}")
-            if res and res[0]["positions"]:
-                self.ui_action.action("left")
-                self.ui_action.action("enter")
-            self.ui_action.sleep(1)
+            for _ in range(self.default_retry):
+                self.ui_action.sleep()
+                current_window = manager.get_active_window_info()
+                current_window_title = current_window.get("title")
 
-            # Wait for file to be completely saved (size stable)
-            p = Path(current_doc_path)
+                if "Save Print Output As" in current_window_title:
+                    self.ui_action.write_text(text=current_doc_path, action="enter")
+                    break
+
+            file_saved = False
+            for _ in range(self.default_retry):
+                self.ui_action.sleep()
+                current_window = manager.get_active_window_info()
+                current_window_title = current_window.get("title")
+                self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
+
+                if current_window.get("geometry") == self.element_pos["kroll_window"]:
+                    file_saved = True
+                    break
+
+                if "Confirm Save As" in current_window_title:
+                    self.ui_action.action("y")
+
             doc_saved = False
-            for i in range(self.default_retry):
-                try:
-                    s1 = p.stat().st_size
-                    if s1 > 0:
-                        time.sleep(0.2)
-                        if s1 == p.stat().st_size:
-                            doc_saved = True
-                            self.logging.info(f"Saved document: {p} (size={s1} bytes, attempt={i + 1})")
-                            break
-                except FileNotFoundError:
-                    pass
-                time.sleep(1)
+            if file_saved:
+                p = Path(current_doc_path)
+                for i in range(self.default_retry):
+                    try:
+                        s1 = p.stat().st_size
+                        self.logging.info(f"Saving document: {p} (size={s1} bytes, attempt={i + 1})")
+                        if s1 > 0:
+                            if s1 == p.stat().st_size:
+                                doc_saved = True
+                                self.logging.info(f"Saved document: {p} (size={s1} bytes, attempt={i + 1})")
+                                break
+                    except FileNotFoundError as e:
+                        raise FileNotFoundError(e)
+
+                    self.ui_action.sleep()
 
             if not doc_saved:
-                return step_status, "Document maybe too large, taking longer time to save!", inbound_documents
+                self.response_message = "Document maybe too large, taking longer time to save!"
+                return False, inbound_documents
 
             # If identical to previous inbound doc, delete and stop
             if inbound_documents:
@@ -317,13 +379,14 @@ class CollectInboundData:
 
                 sub_ok, content_match = self._compare_pdf(last_doc_path, current_doc_path)
                 if not sub_ok:
-                    return step_status, content_match, inbound_documents
+                    self.response_message = content_match
+                    return False, inbound_documents
 
                 self.logging.info(f"Content Result: {content_match}")
                 if content_match:
                     os.remove(current_doc_path)
                     self.logging.info(f"Last 2 PDF files are identical. Removed: {current_doc_path}")
-                    break
+                    return False, inbound_documents
 
             # New document → upload & create work item
             number_of_docs += 1
@@ -337,11 +400,37 @@ class CollectInboundData:
                 ui.complete(message, delay_ms=2000)
 
             # Optionally delete inbound (only if valid prescription)
+            doc_visited += 1
             deleted_inbound_doc = False
-            if created_work_item and self.delete_inbound:
-                deleted_inbound_doc = True
-                self.ui_action.action('delete')
-                self.ui_action.action('y')
+
+            if created_work_item:
+                if self.delete_inbound:
+
+                    self.ui_action.action('delete')
+                    file_deleted = False
+
+                    for _ in range(self.default_retry):
+                        self.ui_action.sleep()
+                        current_window = manager.get_active_window_info()
+                        current_window_title = current_window.get("title")
+                        self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
+
+                        if current_window.get("geometry") == self.element_pos["kroll_window"]:
+                            continue
+
+                        if "Are you sure?" in current_window_title:
+                            self.ui_action.action("y")
+                            file_deleted = True
+                            break
+
+                    if not file_deleted:
+                        self.response_message = ("Error in deleting a document, "
+                                                 "please retry again after closing pop up if any.")
+                        return False, inbound_documents
+
+                    deleted_inbound_doc = True
+            else:
+                start_point += 1
 
             # Verify we're still on Inbound page
             def _inbound_visible():
@@ -352,13 +441,21 @@ class CollectInboundData:
                 # Honor inbound_count if provided
                 if self.inbound_count and number_of_docs == self.inbound_count:
                     break
+
                 if not deleted_inbound_doc:
                     self.ui_action.action("down")
+
+                if deleted_inbound_doc:
+                    [self.ui_action.action("up") for _ in range(doc_visited)]
+                    [self.ui_action.action("down") for _ in range(start_point)]
+                    doc_visited = start_point
+
                 continue
 
-            return step_status, "Unable to find upload inbound documents button again.", inbound_documents
+            self.response_message = "Unable to find upload inbound documents button again."
+            return False, inbound_documents
 
-        return True, "", inbound_documents
+        return True, inbound_documents
 
     # -------------------- Step 3 --------------------
 
@@ -457,6 +554,95 @@ class CollectInboundData:
 
         self.logging.info(f"Inbound Document #{doc_ix} moved to work item.")
         return True
+
+    @staticmethod
+    def filter_controls_by_text(window_content, labels, check_visible=True, check_enabled=True, check_size=True,
+                                partial_match=False):
+        """
+        Filter window_content for controls matching text labels.
+        Returns dict mapping each label to its control record or None.
+
+        Args:
+            window_content: List of control dictionaries
+            labels: List of text values to search for
+            check_visible: If True, filter only visible controls
+            check_enabled: If True, filter only enabled controls
+            check_size: If True, filter only controls with valid size > 0
+            partial_match: If True, use substring matching (label in text), else exact match
+
+        Returns:
+            Dict mapping each label to control record or None
+        """
+        if not labels:
+            return {}
+
+        # Build lookup: text_upper -> control
+        text_map = {}
+        for c in window_content:
+            if check_visible and not c.get("is_visible"):
+                continue
+
+            if check_enabled and not c.get("is_enabled"):
+                continue
+
+            if check_size:
+                size = c.get("size", [0, 0])
+                if size[0] <= 0 or size[1] <= 0:
+                    continue
+
+            text = (c.get("text") or "").strip().upper()
+            if text:
+                text_map[text] = c
+
+        # Map each label to its control record
+        results = {}
+        for label in labels:
+            label_upper = label.upper()
+
+            if partial_match:
+                # Find first text containing the label
+                control = None
+                for text, c in text_map.items():
+                    if label_upper in text:
+                        control = c
+                        break
+                results[label] = control
+            else:
+                # Exact match
+                results[label] = text_map.get(label_upper)
+
+        return results
+
+    @staticmethod
+    def get_control_midpoint(control, window_origin=None):
+        """
+        Calculate midpoint coordinates for a control.
+
+        Args:
+            control: Control dict with 'coords' and 'size' keys
+            window_origin: Optional (x, y) offset tuple
+
+        Returns:
+            Tuple (mid_x, mid_y) or None if invalid control
+        """
+        if not control:
+            return None
+
+        coords = control.get("coords")
+        size = control.get("size")
+
+        if not coords or not size:
+            return None
+
+        win_x, win_y = window_origin if window_origin else (0, 0)
+
+        x, y = coords
+        w, h = size
+
+        mid_x = int(x + win_x + w / 2)
+        mid_y = int(y + win_y + h / 2)
+
+        return mid_x, mid_y
 
     # -------------------- Utilities --------------------
     @staticmethod
@@ -570,33 +756,40 @@ class CollectInboundData:
         self.logging.info("No red or green pixels detected in expanded region.")
         return "none", expanded_box
 
-    def _return_response(self, message: str | Exception, return_type: str = "error", alt_key=True) -> dict:
+    def _return_response(self, return_type: str = "error") -> dict:
+
         error_details = {}
-        if return_type == "error" and not isinstance(message, str):
+        if return_type == "error" and not isinstance(self.response_message, str):
             tb = traceback.format_exc()
             class_name = self.__class__.__name__
-            func_name = traceback.extract_tb(message.__traceback__)[-1][2]
-            error_details = {"error": str(message), "class": class_name, "function": func_name, "traceback": tb}
+            func_name = traceback.extract_tb(self.response_message.__traceback__)[-1][2]
+            error_details = {
+                "error": str(self.response_message),
+                "class": class_name,
+                "function": func_name,
+                "traceback": tb
+            }
+
             self.logging.error(error_details)
 
         log_function = getattr(self.logging, return_type, None)
-        log_function(message)
-        # getattr(self.logging, return_type, self.logging.info)(message)
+        log_function(self.response_message)
         self.logging.save_log(self.pharmacy_id)
 
-        self.ui_action.sleep(2)
-        if alt_key:
-            manager = WinSoftwareManager(keyword=SCRIPT_TITLE, logger=self.logging)
-            manager.get_all_titles()
-            full_screen = SCRIPT_TITLE == "NutraMate AI"
-            manager.open_software(full_screen=full_screen)
+        manager = WinSoftwareManager(keyword=SCRIPT_TITLE, logger=self.logging)
+        manager.get_all_titles()
+        full_screen = SCRIPT_TITLE == "NutraMate AI"
+        manager.open_software(full_screen=full_screen)
 
-        self._delete_inbound_documents()
+        response = {
+            return_type: self.response_message,
+            "error_details": error_details
+        }
 
-        response = {return_type: message, "error_details": error_details}
         if return_type == "error":
-            print(f"error: Unable to collect inbound documents! Error - {message}")
+            print(f"error: {self.response_message}")
             sys.exit(1)
+
         return response
 
     def _delete_inbound_documents(self):
@@ -655,6 +848,7 @@ class CollectInboundData:
 
             payload = resp.get("extracted", {}) or {}
             payload["PrescriptionId"] = resp.get("prescription_id", "")
+            self.logging.info(f"[Extraction] Completed!")
             return payload
         except Exception as e:
             self.logging.error(f"[Extraction] Failed for {file_path}: {e}")
