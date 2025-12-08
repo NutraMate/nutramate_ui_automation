@@ -1,0 +1,43 @@
+kroll_screen:
+  "1": ["start screen", "counsel rx"]
+  "2": ["calendar", "mail"]
+patient_search_list:
+  "1": ["last name", "first name"]
+  "2": ["copy patient", "insert new patient"]
+patient_profile:
+  "1": ["quick code"]
+  "2": ["profile", "all rxs"]
+  "4": ["history", "credit cards"]
+drop_off:
+  "1": ["import script image", "scan script"]
+  "2": ["patient profile", "drop-off"]
+  "3": ["clear all"]
+doctor_search_list:
+  "1": ["last name", "phone"]
+  "2": ["insert new doctor", "change columns"]
+doctor_profile:
+  "1": ["first name"]
+  "2": ["doctor"]
+  "3": ["specialty", "email"]
+  "4": ["delete"]
+drug_search_list:
+  "1": ["search criteria", "copy drug"]
+  "2": ["insert new drug", "copy drug"]
+alt_drug_list:
+  "3": ["drug formulary", "din"]
+  "4": ["unit cost", "extra info"]
+drug_profile:
+  "1": ["strength"]
+  "2": ["order drug"]
+  "3": ["pack size", "retail"]
+  "4": ["markup percent"]
+select_prescription:
+  "1": ["open", "new folder"]
+  "2": ["save", "cancel"]
+  "3": ["file name"]
+upload_prescription:
+  "1": ["reference #", "load image", "zoom"]
+  "2": ["# of rxs on page"]
+  "3": ["brightness"]
+  "4": ["saturation"]
+

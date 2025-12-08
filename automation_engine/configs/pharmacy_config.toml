@@ -1,0 +1,49 @@
+[pharmacy]
+# PHARMACY_D_ID = "95ONYM7"
+# PHARMACY_T_ID = "31JWTY0"
+pharmacy_id = "95ONYM7"
+data_encrypted = true
+default_retry = 10
+
+[extraction]
+model = "Server2"
+
+[upload_prescription]
+full_rx_in_copy_over = false
+full_rx_in_drug_search = false
+fill_rx_date = false
+drug_filter_using_full_form = false
+check_sig_change_needed = true
+check_qty_change_needed = true
+
+patient_profile_drug_status = [
+    "unfilled",
+    "partfill",
+    "cancelled",
+    "backdated",
+    "expired",
+    "transferred out (inact)",
+    "inact",
+]
+
+[upload_prescription.patient_profile_drug_priority]
+other = -1
+blank = 1
+unfilled = 1
+partfill = 1
+cancelled = 2
+backdated = 3
+expired = 4
+"transferred out (inact)" = 5
+inact = 6
+
+
+[load_inbound]
+recent_first = false
+show_inbound = "Pending"    # Pending | Completed | Deleted
+
+
+[wait_for]
+finalize_rx = 2
+save_rx = 2
+before_adjudication = 3

@@ -25,6 +25,9 @@ share/python-wheels/
 .installed.cfg
 *.egg
 MANIFEST
+local_run.*
+archive/
+.idea/
 
 # PyInstaller
 #  Usually these files are written by a python script from a template
@@ -50,6 +53,8 @@ coverage.xml
 .hypothesis/
 .pytest_cache/
 cover/
+sample/
+current_window_old.txt
 
 # Translations
 *.mo

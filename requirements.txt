@@ -1,8 +1,12 @@
 furl
 numpy
 requests
+pandas
 pillow
 pyautogui
-pymupdf
 PyYAML
 pywin32
+pyperclip
+rapidfuzz
+tabulate
+tomli-w
