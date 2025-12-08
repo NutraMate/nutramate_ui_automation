@@ -1105,7 +1105,7 @@ class KrollUploadPrescription:
         return mid_x, mid_y
 
     def _step5__select_rx(self, rx_data: dict) -> bool:
-        rx_data["Strength"] = rx_data["Strength"].lower()
+        rx_data["Strength"] = rx_data["Strength"].lower().replace(" ", "")
         current_screen = self._get_current_screen(looking_for=["drop_off"], action_cmd="f11", repeat_action=True)
 
         if current_screen != "drop_off":
@@ -1134,7 +1134,7 @@ class KrollUploadPrescription:
         if not sub_step_status:
             return False
         self.logging.info(f"Existed RX: {existed_rx}")
-        
+
         # check for RX already copied
         search_for = ["a refill/copy to new todo item already exists for this rx"]
         look_in_grids = [1, 2]
@@ -1429,7 +1429,7 @@ class KrollUploadPrescription:
         searched_with = "generic" if substitution_allowed else "brand"
         rx_name = rx_data.get("GenericName", "") if substitution_allowed else rx_data.get("BrandName", "")
         if not self.full_rx_in_drug_search:
-            rx_name = rx_name.split(" ")[0]
+            rx_name = rx_name.split()[0].split('/')[0]
 
         rx_strength = f"{rx_data.get("Strength", "")}".replace(" ", "")
         rx_strength = self._first_numeric(rx_strength)
@@ -1448,7 +1448,9 @@ class KrollUploadPrescription:
             self.response_message = "Not found any data for drug search."
             return rx_found, drop_off_screen, rx_inactive
 
-        self.ui_action.write_text(text=rx_search, action="enter")
+        self.ui_action.write_text(text=rx_search)
+        self.ui_action.sleep(0.5)
+        self.ui_action.action("enter")
         self.ui_action.sleep()
 
         current_screen = self._get_current_screen(looking_for=["drop_off", "drug_search_list", "drug_profile"])
@@ -1478,7 +1480,7 @@ class KrollUploadPrescription:
                 searched_with = "brand"
                 rx_name = rx_data.get("BrandName", "")
                 if not self.full_rx_in_drug_search:
-                    rx_name = rx_name.split(" ")[0]
+                    rx_name = rx_name.split()[0].split('/')[0]
 
                 new_rx_name = rx_name if rx_status != "Not-Found" else self._first_word(rx_name)
                 new_rx_search = f"{new_rx_name},{rx_strength}" if rx_strength else new_rx_name
@@ -1631,6 +1633,8 @@ class KrollUploadPrescription:
                 if record.get("BrandName"):
                     fallback_db = pharmacy_drugs.search_by_brand(self.pharmacy_id, record["BrandName"])
                     drug_brand = fallback_db[0].get("brand_name", "") if fallback_db else ""
+
+            rc_strength = rc_strength.replace(" ", "")
 
             records.append({
                 "DIN": din,
@@ -1789,6 +1793,7 @@ class KrollUploadPrescription:
                 drug_brand = fallback_db[0].get("brand_name", "") if fallback_db else ""
                 self.logging.info(f"Found DB info using (Brand) {record['BrandName']}: {fallback_db}")
 
+            rc_strength = rc_strength.replace(" ", "")
             # Build record
             rx_row = {
                 "DIN": din,
@@ -2112,7 +2117,7 @@ class KrollUploadPrescription:
             filtered_with = "generic"
             rx_name = rx_data["GenericName"]
             if not self.full_rx_in_copy_over:
-                rx_name = rx_name.split(" ")[0]
+                rx_name = rx_name.split()[0].split('/')[0]
 
             filter_rxs_with = rx_name if rx_status != "Not-Found" else self._first_word(rx_name)
 
@@ -2125,7 +2130,7 @@ class KrollUploadPrescription:
                 filtered_with = "brand"
                 rx_name = rx_data["BrandName"]
                 if not self.full_rx_in_copy_over:
-                    rx_name = rx_name.split(" ")[0]
+                    rx_name = rx_name.split()[0].split('/')[0]
 
                 filter_rxs_with_brand = rx_name if rx_status != "Not-Found" else self._first_word(rx_name)
 
@@ -2229,7 +2234,7 @@ class KrollUploadPrescription:
                             "Doctor": record.get("Doctor", ""),
                             "GenericName": drug_db.get("generic_name", ""),
                             "BrandName": drug_db.get("brand_name", ""),
-                            "Strength": drug_db.get("strength", ""),
+                            "Strength": drug_db.get("strength", "").replace(" ", ""),
                             "Form": rx_form,
                             "Route": drug_db.get("route", ""),
                             "Active": drug_db.get("is_active", False),
