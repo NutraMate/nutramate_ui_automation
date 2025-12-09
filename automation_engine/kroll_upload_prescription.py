@@ -18,6 +18,7 @@ import tomllib
 import numpy as np
 import pandas as pd
 
+from dateutil import parser
 from pathlib import Path
 from datetime import datetime
 from contextlib import ExitStack
@@ -2604,10 +2605,18 @@ class KrollUploadPrescription:
 
         if self.fill_rx_date:
             self.ui_action.action("tab")
+
             rx_date = self.pr_data.get("Rx-Date", "")
-            if not rx_date:
+            try:
+                if rx_date:
+                    parsed_date = parser.parse(rx_date, dayfirst=True)
+                    rx_date = parsed_date.strftime("%d/%m/%Y")
+                else:
+                    rx_date = datetime.today().strftime("%d/%m/%Y")
+            except:
                 rx_date = datetime.today().strftime("%d/%m/%Y")
 
+            self.logging.info(f"Rx Date: {rx_date}")
             if rx_date:
                 rx_date_str = rx_date.replace("/", "")
                 self.ui_action.write_text(text=rx_date_str)
