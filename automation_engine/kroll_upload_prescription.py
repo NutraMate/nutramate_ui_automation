@@ -498,6 +498,7 @@ class KrollUploadPrescription:
             self.ui_action.action(action="f3")
 
             for _ in range(self.default_retry):
+                self.ui_action.sleep()
                 current_window = manager.get_active_window_info()
                 current_window_title = current_window.get("title")
                 self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
@@ -508,8 +509,6 @@ class KrollUploadPrescription:
                     break
                 elif pat_search in current_window_title:
                     break
-
-                self.ui_action.sleep()
 
         patient_name = ""
         if not patient_found:
@@ -1107,6 +1106,10 @@ class KrollUploadPrescription:
 
     def _step5__select_rx(self, rx_data: dict) -> bool:
         rx_data["Strength"] = rx_data["Strength"].lower().replace(" ", "")
+        drug_names = (rx_data["BrandName"] + rx_data["GenericName"]).lower()
+        if "ramipril" in drug_names:
+            rx_data["Form"] = "TAB (Tablet)"
+
         current_screen = self._get_current_screen(looking_for=["drop_off"], action_cmd="f11", repeat_action=True)
 
         if current_screen != "drop_off":
