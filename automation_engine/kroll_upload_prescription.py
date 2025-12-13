@@ -38,6 +38,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_FLOW_CONFIG = os.path.join(
     BASE_DIR, "configs", "patient_prescription_uploader_flow.yml"
 )
+KROLL_ID_FILE = os.path.join(BASE_DIR, ".kwid")
 
 NUMBER_RE = re.compile(r'\d+\.\d+|\d+|\.\d+')
 NONALPHA_SPLIT = re.compile(r'[^A-Z]+')
@@ -115,6 +116,9 @@ class KrollUploadPrescription:
         self.ui_action = UIAction(self.logging)
         kr_w, kr_h = self.ui_action.screen_size
 
+        self.windows_operator = WinSoftwareManager(self.logging)
+        self.kroll_hwnd = ""
+
         self.element_pos = {
             "kroll_window": [0, 0, kr_w, kr_h],  # x, y, w, h,
             "disp_qty": [],
@@ -169,7 +173,7 @@ class KrollUploadPrescription:
             self.automation_flow["process_last_step"] = "selected-doctor"
 
             # Step 4: Upload prescription
-            # Get elements on drop off screen
+            # Get elements on drop-off screen
             self._get_elements_of_drop_off_screen()
 
             self.logging.info("Step 4: Uploading prescription")
@@ -184,7 +188,6 @@ class KrollUploadPrescription:
 
             # Step 5: Iterate over drugs and update drug data
             rx_count = len(self.pr_data["Medicine-Details"])
-            # rx_count = str(rx_count)
             self.logging.info(f"Rx Count: {rx_count}")
 
             def get_current_rx():
@@ -319,10 +322,9 @@ class KrollUploadPrescription:
                     self.ui_action.sleep()
 
             pres_filled = False
-            manager = WinSoftwareManager(keyword="", logger=self.logging)
             for _ in range(self.default_retry):
                 self.ui_action.sleep()
-                current_window = manager.get_active_window_info()
+                current_window = self.windows_operator.get_active_window_info()
                 current_window_title = current_window.get("title")
                 self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
 
@@ -335,9 +337,6 @@ class KrollUploadPrescription:
                 button = buttons["Fill Later"]
                 if not button:
                     pres_filled = True
-                    # self.status_response.insert(
-                    #     0, "Unable to verify whether the prescription is filled; "
-                    # )
                     break
 
                 current_window_geom = current_window.get("geometry")
@@ -384,25 +383,40 @@ class KrollUploadPrescription:
 
         # open kroll software
         try:
-            manager = WinSoftwareManager(keyword="", logger=self.logging)
-            kroll_opened = False
-            for _ in range(self.default_retry):
-                kroll_app = manager.get_kroll_window()
-                self.logging.info(f"Kroll App: {kroll_app}")
-                if not kroll_app:
-                    self.response_message = "Kroll not found. Please open the application."
-                    return False
+            if os.path.exists(KROLL_ID_FILE):
+                with open(KROLL_ID_FILE, "r") as f:
+                    data = json.load(f)
+                    kroll_hwnd = data.get("hwnd")
+                    kroll_available = self.windows_operator.is_window_available(kroll_hwnd)
+                    if kroll_available.get('available'):
+                        self.kroll_hwnd = kroll_hwnd
+                        self.logging.info(f"Kroll HWND Existed: {kroll_hwnd}")
 
-                self.element_pos["kroll_window"] = kroll_app.get('geometry')
-                self.ui_action.update_coors(self.element_pos["kroll_window"])
-                self.logging.info(f"Kroll window coordinates (x,y,w,h): {self.element_pos["kroll_window"]}")
+            if not self.kroll_hwnd:
+                kroll_app = self.windows_operator.get_kroll_window()
+                if kroll_app:
+                    self.kroll_hwnd = kroll_app.get('hwnd')
 
-                if all(self.element_pos["kroll_window"][2:]):
-                    kroll_opened = True
-                    break
+                    with open(KROLL_ID_FILE, "w") as f:
+                        json.dump({"hwnd": self.kroll_hwnd}, f)
+                    self.logging.info(f"Created Kroll HWND: {self.kroll_hwnd}")
 
-            if not kroll_opened:
-                raise Exception("Unable to open kroll window coordinates. Please try again.")
+            if not self.kroll_hwnd:
+                self.response_message = "Kroll not found. Please open and login the application."
+                return False
+
+            self.windows_operator.bring_window_up(self.kroll_hwnd)
+
+            current_window = self.windows_operator.get_active_window_info()
+            self.element_pos["kroll_window"] = current_window.get('geometry')
+            self.logging.info(f"Kroll window coordinates (x,y,w,h): {self.element_pos["kroll_window"]}")
+
+            if not all(self.element_pos["kroll_window"][2:]):
+                self.response_message = "Unable to open kroll window coordinates. Please try again."
+                return False
+
+            self.ui_action.update_coors(self.element_pos["kroll_window"])
+
         except Exception as e:
             self.logging.info(f"Error: {e}")
             self.response_message = "Kroll found but failed to open. Please retry (logged in) or contact support."
@@ -419,9 +433,8 @@ class KrollUploadPrescription:
                 self.ui_action.sleep()
 
                 self.ui_action.click_at(cx, cy)
-                self.ui_action.sleep()
 
-                current_window = manager.get_active_window_info()
+                current_window = self.windows_operator.get_active_window_info()
                 current_window_title = current_window.get("title")
                 self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
 
@@ -489,8 +502,6 @@ class KrollUploadPrescription:
         pat_search = "Pat Search"
         pat_profile = "Patient"
 
-        manager = WinSoftwareManager(keyword="", logger=self.logging)
-
         # search patient using phn
         patient_phn = self.pr_data["Patient-Details"]["PHN"].replace(" ", "")
         if patient_phn:
@@ -498,8 +509,7 @@ class KrollUploadPrescription:
             self.ui_action.action(action="f3")
 
             for _ in range(self.default_retry):
-                self.ui_action.sleep()
-                current_window = manager.get_active_window_info()
+                current_window = self.windows_operator.get_active_window_info()
                 current_window_title = current_window.get("title")
                 self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
 
@@ -527,7 +537,7 @@ class KrollUploadPrescription:
                 self.ui_action.action(action="f3")
 
                 for _ in range(self.default_retry):
-                    current_window = manager.get_active_window_info()
+                    current_window = self.windows_operator.get_active_window_info()
                     current_window_title = current_window.get("title")
                     self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
 
@@ -538,7 +548,7 @@ class KrollUploadPrescription:
                     elif pat_search in current_window_title:
 
                         table_of = "patient"
-                        record_available = self._check_records_availabiltiy(table_of)
+                        record_available = self._check_records_availability(table_of)
 
                         if record_available:
                             search_record = {
@@ -558,8 +568,6 @@ class KrollUploadPrescription:
 
                         break
 
-                    self.ui_action.sleep()
-
         if patient_found:
             for _ in range(self.default_retry):
                 self.ui_action.sleep()
@@ -567,7 +575,7 @@ class KrollUploadPrescription:
                 if is_pop_up:
                     continue
 
-                current_window = manager.get_active_window_info()
+                current_window = self.windows_operator.get_active_window_info()
                 current_window_title = current_window.get("title")
                 self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
 
@@ -580,8 +588,8 @@ class KrollUploadPrescription:
         return False
 
     def _check_pop_up_window(self, labels):
-        manager = WinSoftwareManager(keyword="", logger=self.logging)
-        current_window = manager.get_active_window_info()
+
+        current_window = self.windows_operator.get_active_window_info()
         current_window_title = current_window.get("title")
         self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
 
@@ -683,13 +691,13 @@ class KrollUploadPrescription:
 
         elif current_screen == "doctor_search_list":
             table_of = "doctor"
-            records_available = self._check_records_availabiltiy(table_of)
+            records_available = self._check_records_availability(table_of)
 
             if not records_available:
                 self.ui_action.ctrl_hotkey("a")
                 self.ui_action.action("enter")
                 self.ui_action.sleep()
-                records_available = self._check_records_availabiltiy(table_of)
+                records_available = self._check_records_availability(table_of)
                 if not records_available:
                     self.ui_action.ctrl_hotkey("a")
 
@@ -813,11 +821,10 @@ class KrollUploadPrescription:
         current_screen = self._get_current_screen(looking_for=["upload_prescription", "select_prescription"])
         if current_screen in ["upload_prescription", "select_prescription"]:
 
-            manager = WinSoftwareManager(keyword="", logger=self.logging)
             rx_added = False
-
             for _ in range(self.default_retry * 3):
-                current_window = manager.get_active_window_info()
+                self.ui_action.sleep()
+                current_window = self.windows_operator.get_active_window_info()
                 current_window_title = current_window.get("title")
                 self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
 
@@ -826,6 +833,7 @@ class KrollUploadPrescription:
                     continue
 
                 if "Open" in current_window_title:
+                    self.ui_action.sleep()
                     prescription_added = self._write_prescription_path()
                     if prescription_added:
                         rx_added = True
@@ -847,21 +855,20 @@ class KrollUploadPrescription:
                         self.ui_action.click_at(px, py)
                         break
 
-                self.ui_action.sleep()
-
             self.logging.info(f"[ATTACH Rx] Prescription Added.")
 
             rx_saved = False
             if rx_added:
                 for _ in range(self.default_retry * 3):
                     self.ui_action.sleep()
-                    current_window = manager.get_active_window_info()
+                    current_window = self.windows_operator.get_active_window_info()
                     current_window_title = current_window.get("title")
                     self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
 
-                    all_windows = manager.get_all_titles()
-                    scan_wins = [win for win in all_windows if "Scan Image" in win]
+                    all_windows = self.windows_operator.get_all_windows()
+                    scan_wins = [win for win in all_windows if "Scan Image" in win.get("title")]
                     self.logging.info(f"Scan Image Windows: {scan_wins}")
+
                     scan_win = scan_wins[0] if scan_wins else None
 
                     if "Scan Image" in current_window_title:
@@ -878,8 +885,7 @@ class KrollUploadPrescription:
                             continue
 
                     elif scan_win:
-                        manager = WinSoftwareManager(keyword=scan_win, logger=self.logging)
-                        manager.open_software()
+                        self.windows_operator.bring_window_up(scan_win["hwnd"])
                         continue
 
                     buttons = self.filter_controls_by_text(
@@ -952,10 +958,9 @@ class KrollUploadPrescription:
     def _write_prescription_path(self):
 
         def _pres_attached_status():
-            manager = WinSoftwareManager(keyword="", logger=self.logging)
 
             for _ in range(self.default_retry):
-                current_window = manager.get_active_window_info()
+                current_window = self.windows_operator.get_active_window_info()
                 current_window_title = current_window.get("title")
                 self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
 
@@ -1118,8 +1123,7 @@ class KrollUploadPrescription:
             return False
 
         # if drug already select remove it
-        manager = WinSoftwareManager(keyword="", logger=self.logging)
-        current_window = manager.get_active_window_info()
+        current_window = self.windows_operator.get_active_window_info()
 
         buttons = self.filter_controls_by_text(
             current_window.get("window_content", []),
@@ -1127,11 +1131,11 @@ class KrollUploadPrescription:
             partial_match=True
         )
 
-        for _, button in buttons.items():
-            if button:
-                px, py = self.get_control_midpoint(button)
-                self.ui_action.click_at(px, py)
-                self.ui_action.sleep()
+        button = buttons.get("Don't Add", {})
+        if button:
+            px, py = self.get_control_midpoint(button)
+            self.ui_action.click_at(px, py)
+            self.ui_action.sleep()
 
         # select existed rx
         sub_step_status, existed_rx = self._select_existed_rx(rx_data)
@@ -1457,6 +1461,11 @@ class KrollUploadPrescription:
         self.ui_action.action("enter")
         self.ui_action.sleep()
 
+        is_pop_up = self._check_pop_up_window(labels=["No"])
+        if is_pop_up:
+            self.response_message = f"Too many drugs to search using `{rx_search}`, for {rx_data.get("DrugName", "")}"
+            return rx_found, drop_off_screen, rx_inactive
+
         current_screen = self._get_current_screen(looking_for=["drop_off", "drug_search_list", "drug_profile"])
         if current_screen != "drop_off":
             drop_off_screen = False
@@ -1468,13 +1477,13 @@ class KrollUploadPrescription:
         elif current_screen == "drug_search_list":
 
             table_of = "drug"
-            records_available = self._check_records_availabiltiy(table_of)
+            records_available = self._check_records_availability(table_of)
 
             if not records_available:
                 self.ui_action.ctrl_hotkey("a")
                 self.ui_action.action("enter")
                 self.ui_action.sleep()
-                records_available = self._check_records_availabiltiy(table_of)
+                records_available = self._check_records_availability(table_of)
                 if records_available:
                     rx_inactive = True
                 else:
@@ -1504,13 +1513,13 @@ class KrollUploadPrescription:
                     self.ui_action.write_text(new_rx_search)
                     self.ui_action.action("enter")
                     self.ui_action.sleep()
-                    records_available = self._check_records_availabiltiy(table_of)
+                    records_available = self._check_records_availability(table_of)
 
             if not records_available:
                 self.ui_action.ctrl_hotkey("a")
                 self.ui_action.action("enter")
                 self.ui_action.sleep()
-                records_available = self._check_records_availabiltiy(table_of)
+                records_available = self._check_records_availability(table_of)
                 if records_available:
                     rx_inactive = True
                 else:
@@ -1753,179 +1762,13 @@ class KrollUploadPrescription:
 
         return 0
 
-    def _select_row_from_drug_list_old(self, table_data, new_rx, substitution_allowed, searched_with):
-        """Select best matching drug from table_data based on new_rx criteria."""
-
-        # Step 1: Build records with normalized DINs and DB lookups
-        records = []
-        missing_dins = []
-
-        for key in table_data:
-            record = table_data[key]
-            din = re.sub(r"\D", "", str(record["DIN"])).zfill(8)
-            table_data[key]["DIN"] = din
-
-            # Fetch drug from database
-            db_records = pharmacy_drugs.get_by_din(self.pharmacy_id, din)
-            drug_db = next((r for r in db_records if not r["is_active"]), db_records[0] if db_records else {})
-
-            # Resolve form and strength
-            rc_strength = record["Strength"]
-            rc_form = record["Form"] or drug_db.get("form", "")
-            result = drug_forms.resolve_drug_form(rc_form)
-            rc_form, form_score = result.standard_form, result.score
-            self.logging.info(f"Standard Form: `{rc_form}` ({form_score}) for `{record['Form']}`")
-
-            # Get drug names and route
-            drug_route = drug_db.get("route", "")
-
-            if drug_db:
-                self.logging.info(f"Found DB info using {din}: {drug_db}")
-                rc_strength = rc_strength or drug_db.get("strength", "")
-                drug_generic = drug_db.get("generic_name", "")
-                drug_brand = drug_db.get("brand_name", "")
-            else:
-                missing_dins.append(din)
-                self.logging.info(f"Not-Found DB info using {din}")
-
-                # Fallback: search by generic/brand
-                fallback_db = pharmacy_drugs.search_by_generic(self.pharmacy_id, record["GenericName"])
-                drug_generic = fallback_db[0].get("generic_name", "") if fallback_db else ""
-                self.logging.info(f"Found DB info using (Generic) {record['GenericName']}: {fallback_db}")
-
-                fallback_db = pharmacy_drugs.search_by_brand(self.pharmacy_id, record["BrandName"])
-                drug_brand = fallback_db[0].get("brand_name", "") if fallback_db else ""
-                self.logging.info(f"Found DB info using (Brand) {record['BrandName']}: {fallback_db}")
-
-            rc_strength = rc_strength.replace(" ", "")
-            # Build record
-            rx_row = {
-                "DIN": din,
-                "GenericName": drug_generic,
-                "BrandName": drug_brand,
-                "Strength": rc_strength,
-                "Form": rc_form,
-                "Route": drug_route,
-                "Pack Size": record["Pack Size"],
-                "OnHand": record["On Hand"],
-                "Active": True,
-                "CombinationDrug": self.is_combination_drug(drug_generic, rc_strength)
-            }
-            records.append(rx_row)
-
-        self.logging.info(f"Drugs List Count: {len(records)}")
-        drugs_df = pd.DataFrame(records)
-        self.logging.info(f"Drugs List:\n{drugs_df.to_markdown()}")
-
-        # Handle missing DINs
-        if drugs_df.empty:
-            self.response_message = f"DIN(s) {','.join(missing_dins)} missing in database — please update drug data."
-            return 0
-
-        if missing_dins:
-            self.rx_comment += f" Missing DIN(s) {','.join(missing_dins)} in Drug Search;"
-
-        # Step 2: Filter by combination drug type
-        asked_generic_name = new_rx.get("generic_name")
-        asked_strength = new_rx.get("strength").replace(" ", "").replace("-", "/")
-        asked_combination_drug = self.is_combination_drug(asked_generic_name, asked_strength)
-        self.logging.info(f"Asked Combination Drug? ({asked_generic_name},{asked_strength}): {asked_combination_drug}")
-
-        search_list = drugs_df[drugs_df["CombinationDrug"] == asked_combination_drug].copy()
-        self.logging.info(f"# of Drugs to search: {search_list.shape[0]}")
-
-        if search_list.empty:
-            search_list = drugs_df.copy()
-            self.logging.info(f"# of Drugs to search (fallback): {search_list.shape[0]}")
-
-        # Step 3: Filter by strength similarity
-        search_list["Strength"] = search_list["Strength"].str.lower()
-        unique_strengths = search_list["Strength"].unique()
-
-        strength_scores = {
-            strength: self._words_similarity(strength, asked_strength, "Strength")
-            for strength in unique_strengths
-        }
-        self.logging.info(f"Strength Similarities: {strength_scores}")
-
-        max_score = max(strength_scores.values())
-        top_strengths = {s for s, score in strength_scores.items() if score == max_score}
-        self.logging.info(f"Proceeding with Strength(s): {', '.join(sorted(top_strengths))} ({max_score})")
-
-        search_list = search_list[search_list["Strength"].isin(top_strengths)]
-        self.logging.info(f"# of Drugs after strength filter: {search_list.shape[0]}")
-
-        # Step 4: Filter by form similarity
-        def form_key(fs: str) -> str:
-            fs = str(fs or '')
-            if self.drug_filter_using_full_form:
-                return fs.strip().lower()
-            m = re.match(r'[A-Za-z]+', fs)
-            return (m.group(0) if m else fs.strip()).lower()
-
-        asked_form = new_rx.get("form")
-        search_list["Form"] = search_list["Form"].apply(form_key)
-        unique_forms = search_list["Form"].unique()
-
-        form_scores = {
-            form: self._words_similarity(form, asked_form, "Form")
-            for form in unique_forms
-        }
-        self.logging.info(f"Form Similarities: {form_scores}")
-
-        max_score = max(form_scores.values())
-        top_forms = {f for f, score in form_scores.items() if score == max_score}
-        self.logging.info(f"Proceeding with Form(s): {', '.join(sorted(top_forms))} ({max_score})")
-
-        search_list = search_list[search_list["Form"].isin(top_forms)]
-        self.logging.info(f"# of Drugs after form filter: {search_list.shape[0]}")
-
-        # Step 5: Filter by drug name similarity
-        col_name = "BrandName" if (not substitution_allowed and searched_with == "brand") else "GenericName"
-        asked_name = new_rx["brand_name"] if col_name == "BrandName" else new_rx["generic_name"]
-
-        search_list[col_name] = search_list[col_name].str.lower()
-        unique_names = search_list[col_name].unique()
-
-        name_scores = {
-            name: self._words_similarity(name, asked_name, col_name)
-            for name in unique_names
-        }
-        self.logging.info(f"{col_name} Similarities: {name_scores}")
-
-        max_score = max(name_scores.values())
-        top_names = {n for n, score in name_scores.items() if score == max_score}
-        self.logging.info(f"Most Similar {col_name}(s): {', '.join(sorted(top_names))} ({max_score})")
-
-        search_list = search_list[search_list[col_name].isin(top_names)]
-        self.logging.info(f"# of Drugs after {col_name} filter: {search_list.shape[0]}\n{search_list.to_markdown()}")
-
-        # Step 6: Select drug with maximum OnHand quantity
-        search_list["OnHand"] = pd.to_numeric(
-            search_list["OnHand"].astype(str).str.replace(",", "").str.strip(),
-            errors="coerce"
-        ).fillna(0)
-
-        selected_drug = search_list.loc[search_list["OnHand"].idxmax()].to_dict()
-        self.logging.info(f"Final Selected Drug: {selected_drug}")
-
-        # Step 7: Find row number in original table_data
-        for rc_idx, key in enumerate(table_data):
-            rc = table_data[key]
-            if rc["DIN"] == selected_drug["DIN"] and rc["Pack Size"] == selected_drug["Pack Size"]:
-                return rc_idx
-
-        return 0
-
     def _select_alternative_drug(self, search_method) -> None:
         self.logging.info(f"Selecting alternative drug using `{search_method}`")
         self.ui_action.alt_hotkey("g")
 
-        manager = WinSoftwareManager(keyword="", logger=self.logging)
-
         for _ in range(self.default_retry):
             self.ui_action.sleep()
-            current_window = manager.get_active_window_info()
+            current_window = self.windows_operator.get_active_window_info()
             current_window_title = current_window.get("title")
             self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
 
@@ -2045,7 +1888,7 @@ class KrollUploadPrescription:
 
         for _ in range(self.default_retry):
             self.ui_action.sleep()
-            current_window = manager.get_active_window_info()
+            current_window = self.windows_operator.get_active_window_info()
             self.logging.info(f"[ATTACH Rx] Current Window: {current_window.get('title')}")
 
             if "Drug Formulary" not in current_window.get("title"):
@@ -2666,44 +2509,13 @@ class KrollUploadPrescription:
             "days": curr_days
         }
 
-    def _handle_pop_ups(self, search_for: list, look_in_grids: list, timeout: float = 10, sleep: float = 1) -> None:
-
-        start_time = time.time()
-        while True:
-            self.ui_action.sleep(sleep)
-            self._click_center()
-            search_result = self._find_words_positions(search_for, look_in_grids)
-
-            if not len(search_result):
-                break
-
-            no_pop_up = True
-            for word in search_result:
-                for key in search_for:
-                    if word["word"] == key and len(word["positions"]):
-                        no_pop_up = False
-                        px, py = word["positions"][0]["pos_details"]["position"]
-                        px += self.element_pos["kroll_window"][0]
-                        py += self.element_pos["kroll_window"][1]
-
-                        self.ui_action.click_at(px, py)
-
-            if no_pop_up:
-                break
-
-            time_threshold = time.time() - start_time
-            if time_threshold > timeout:
-                break
-
-        self._click_center()
-
     def _click_center(self):
         kr_x, kr_y, kr_w, kr_h = self.element_pos["kroll_window"]
         center_x = kr_x + kr_w // 2
         center_y = kr_y + kr_h // 2
         self.ui_action.click_at(center_x, center_y)
 
-    def _check_records_availabiltiy(self, table_name):
+    def _check_records_availability(self, table_name):
         records_status = True
         search_for_r = ["no records found"]
 
@@ -2896,10 +2708,15 @@ class KrollUploadPrescription:
         self._save_flow_to_config()
         self.logging.save_log(self.pharmacy_id, prescription_id)
 
-        manager = WinSoftwareManager(keyword=SCRIPT_TITLE, logger=self.logging)
-        manager.get_all_titles()
+        available_windows = self.windows_operator.get_all_windows()
+        print(available_windows)
+        ui_hwnd = ""
+        for win in available_windows:
+            if SCRIPT_TITLE in win["title"]:
+                ui_hwnd = win["hwnd"]
+
         full_screen = SCRIPT_TITLE == "NutraMate AI"
-        manager.open_software(full_screen=full_screen)
+        self.windows_operator.bring_window_up(ui_hwnd, full_screen=full_screen)
 
         response = {
             return_type: response_message,
@@ -3063,7 +2880,7 @@ class KrollUploadPrescription:
         cleaned = re.sub(r'[^0-9/]', '', st_name)
         s_comb = bool(re.search(r'\d+/\d+', cleaned))
 
-        return any((g_comb, s_comb))    # classify_fixed_dose_combo(st_name, gn_name, self.logging)
+        return s_comb   # any((g_comb, s_comb))    # classify_fixed_dose_combo(st_name, gn_name, self.logging)
 
     @staticmethod
     def normalize_hcl(value):
