@@ -24,6 +24,7 @@ from datetime import datetime
 from contextlib import ExitStack
 from rapidfuzz import process, fuzz
 from typing import Dict, Tuple, List, Optional
+from PIL import Image, ImageDraw, ImageFont
 
 from .logger import Logger
 from .ui_actions import UIAction
@@ -117,7 +118,7 @@ class KrollUploadPrescription:
         kr_w, kr_h = self.ui_action.screen_size
 
         self.windows_operator = WinSoftwareManager(self.logging)
-        self.kroll_hwnd = ""
+        self.kroll_hwnd = 0
 
         self.element_pos = {
             "kroll_window": [0, 0, kr_w, kr_h],  # x, y, w, h,
@@ -364,6 +365,15 @@ class KrollUploadPrescription:
             self.response_message = e
             return self._return_response(return_type="error")
 
+    def _validate_kroll_screen(self):
+        current_window = self.windows_operator.get_active_window_info()
+        current_window_title = current_window.get("title")
+        current_window_hwnd = current_window.get("hwnd")
+        self.logging.info(f"[Validate Kroll] Current Window: [{current_window_hwnd}] {current_window_title}")
+
+        if current_window_hwnd != self.kroll_hwnd:
+            self.windows_operator.bring_window_up(self.kroll_hwnd)
+
     def _step1__open_kroll_window(self) -> bool:
 
         # check pharmacy drug database, before proceeding
@@ -424,39 +434,35 @@ class KrollUploadPrescription:
 
         # open starting page of Kroll
         if self.start_over:
-            x, y, w, h = self.element_pos["kroll_window"]
-            cx = int(x + w / 2)
-            cy = int(y + h / 2)
 
+            start_screen = False
             for _ in range(self.default_retry):
                 self.ui_action.alt_hotkey("x")
-                self.ui_action.sleep()
-
-                self.ui_action.click_at(cx, cy)
 
                 current_window = self.windows_operator.get_active_window_info()
                 current_window_title = current_window.get("title")
                 self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
 
-                current_window_geom = current_window.get("geometry")
-                if current_window_geom != self.element_pos["kroll_window"]:
-
-                    buttons = self.filter_controls_by_text(
-                        current_window.get("window_content", []),
-                        labels=["No", "OK"],
-                        partial_match=True
-                    )
-
-                    for _, button in buttons.items():
-                        if button:
-                            px, py = self.get_control_midpoint(button)
-                            self.ui_action.click_at(px, py)
-                            break
-
-                    continue
-
                 if "Start Screen" in current_window_title:
-                    return True
+                    start_screen = True
+                    break
+
+                self.ui_action.sleep()
+
+            if start_screen:
+                x, y, w, h = self.element_pos["kroll_window"]
+                cx = int(x + w / 2)
+                cy = int(y + h / 2)
+
+                for _ in range(self.default_retry):
+                    self.ui_action.click_at(cx, cy)
+
+                    self._validate_kroll_screen()
+                    is_pop_up = self._check_pop_up_window(labels=["No", "OK"])
+                    if is_pop_up:
+                        continue
+
+                return True
 
             self.response_message = ("Start screen (Alt+X) could not be opened. "
                                      "Close any pop-ups, and if Kroll is stuck, end it from Task Manager and restart. "
@@ -1526,42 +1532,9 @@ class KrollUploadPrescription:
                     self.ui_action.ctrl_hotkey("a")
 
             if records_available:
-
-                def merge_form_with_next(df: pd.DataFrame, form_col: str = "Form") -> pd.DataFrame:
-                    """
-                    If the column immediately after `form_col` has no header (''/NaN/'Unnamed: x'),
-                    merge its values into `form_col` and drop that empty column.
-                    """
-                    cols = list(df.columns)
-                    if form_col not in cols:
-                        return df  # nothing to do
-
-                    i = cols.index(form_col)
-                    if i + 1 >= len(cols):
-                        return df  # no next column
-
-                    next_name = cols[i + 1]
-                    is_empty_name = (
-                            pd.isna(next_name)
-                            or str(next_name).strip() == ""
-                            or str(next_name).lower().startswith("unnamed")
-                    )
-
-                    if is_empty_name:
-                        left = df[form_col].fillna("").astype(str)
-                        right = df[next_name].fillna("").astype(str)
-                        # join, collapse repeated spaces, and trim
-                        df[form_col] = (left + right).str.replace(r"\s+", " ", regex=True).str.strip()
-                        df = df.drop(columns=[next_name])
-
-                    return df
-
-                screenshot = self.ui_action.screenshot()
+                screenshot = self.get_table_grid()
                 ui_web_agent = UIAnalysis(screenshot, logger=self.logging)
-                table_status, _, _, table_df = ui_web_agent.extract_table_data(table_of)
-
-                table_data_df = merge_form_with_next(table_df)
-                self.logging.info(f"Clean Drug Table: \n{table_data_df.to_markdown()}")
+                table_status, _, _, table_data_df = ui_web_agent.extract_table_data(table_of)
 
                 table_data = table_data_df.T.to_dict()
 
@@ -1590,7 +1563,6 @@ class KrollUploadPrescription:
                     self.ui_action.action("enter")
 
                     rx_found = True
-
             else:
                 self.response_message = (f"No prescription available for '{rx_search}'. "
                                          f"Please update the correct record in the form.")
@@ -1786,7 +1758,7 @@ class KrollUploadPrescription:
                     seen = set()
                     unique_records = []
 
-                    current_screenshot = self.ui_action.screenshot()
+                    current_screenshot = self.get_table_grid()
                     ui_web_agent = UIAnalysis(current_screenshot, logger=self.logging)
                     table_status, table_message, table_data, _ = ui_web_agent.extract_table_data("generic_equivalent")
 
@@ -1794,21 +1766,14 @@ class KrollUploadPrescription:
                         self.ui_action.top_of_list()
                         self.ui_action.action(['down'] * 7)
                         self.ui_action.sleep()
-                        current_screenshot = self.ui_action.screenshot()
-
-                        retry_count = max(1, int(self.default_retry / 3))
+                        current_screenshot = self.get_table_grid()
 
                         for _ in range(self.default_retry):
-                            table_data = {}
 
                             # Collect records from current screenshot
-                            for _ in range(retry_count):
-                                ui_web_agent = UIAnalysis(current_screenshot, logger=self.logging)
-                                table_status, table_message, table_data, _ = ui_web_agent.extract_table_data(
-                                    "generic_equivalent")
-
-                                if "no record" in table_message:
-                                    break
+                            ui_web_agent = UIAnalysis(current_screenshot, logger=self.logging)
+                            table_status, table_message, table_data, _ = ui_web_agent.extract_table_data(
+                                "generic_equivalent")
 
                             if table_status == "failed":
                                 self.rx_comment += " GE Table Error;"
@@ -1832,7 +1797,7 @@ class KrollUploadPrescription:
                             self.ui_action.sleep()
 
                             last_screenshot = current_screenshot
-                            current_screenshot = self.ui_action.screenshot()
+                            current_screenshot = self.get_table_grid()
 
                             # Compare lower half of screenshots
                             last_array = np.asarray(last_screenshot)[..., :3]
@@ -1951,7 +1916,7 @@ class KrollUploadPrescription:
 
                 table_of = "patient_drug"
 
-                screenshot = self.ui_action.screenshot()
+                screenshot = self.get_table_grid()
                 ui_web_agent = UIAnalysis(screenshot, logger=self.logging)
                 table_status, _, table_data, _ = ui_web_agent.extract_table_data(table_of)
 
@@ -2564,7 +2529,7 @@ class KrollUploadPrescription:
 
     def _select_record_from_table(self, table_of: str, search_for: dict, weights: dict) -> int:
 
-        screenshot = self.ui_action.screenshot()
+        screenshot = self.get_table_grid()
         ui_web_agent = UIAnalysis(screenshot, logger=self.logging)
         _, _, _, records_df = ui_web_agent.extract_table_data(table_of)
 
@@ -2880,7 +2845,7 @@ class KrollUploadPrescription:
         cleaned = re.sub(r'[^0-9/]', '', st_name)
         s_comb = bool(re.search(r'\d+/\d+', cleaned))
 
-        return s_comb   # any((g_comb, s_comb))    # classify_fixed_dose_combo(st_name, gn_name, self.logging)
+        return any((g_comb, s_comb))    # classify_fixed_dose_combo(st_name, gn_name, self.logging)
 
     @staticmethod
     def normalize_hcl(value):
@@ -2888,3 +2853,117 @@ class KrollUploadPrescription:
         if pd.isna(value):
             return value
         return re.sub(r'\bHCL\b', 'Hydrochloride', str(value), flags=re.IGNORECASE)
+
+    def draw_window_boundaries(self, output_path=''):
+        """
+        Draw boundaries for all windows in window_content with class names and save.
+
+        Args:
+            output_path: Path to save the annotated image
+        """
+        screenshot = self.ui_action.screenshot()
+        current_window = self.windows_operator.get_active_window_info()
+        # open('current_window.txt', 'w').write(str(current_window))
+
+        img = screenshot.copy()
+        draw = ImageDraw.Draw(img)
+
+        try:
+            font = ImageFont.truetype("arial.ttf", 12)
+        except:
+            font = ImageFont.load_default()
+
+        # Get Kroll window offset
+        kr_x, kr_y, kr_w, kr_h = self.element_pos["kroll_window"]
+
+        window_content = current_window.get('window_content', [])
+
+        for window in window_content:
+            if not window.get('is_visible', 0):
+                continue
+
+            coords = window.get('coords')
+            size = window.get('size')
+            class_name = window.get('class_name', '')
+
+            if coords and size:
+                x, y = coords
+                w, h = size
+
+                # Adjust coordinates relative to Kroll window
+                x = x - kr_x
+                y = y - kr_y
+
+                # Draw rectangle boundary
+                draw.rectangle(
+                    [x, y, x + w, y + h],
+                    outline='red',
+                    width=2
+                )
+
+                # Draw class name label with background
+                text = class_name
+                bbox = draw.textbbox((0, 0), text, font=font)
+                text_width = bbox[2] - bbox[0]
+                text_height = bbox[3] - bbox[1]
+
+                # Position text at top-left of boundary
+                text_x = x + 2
+                text_y = y + 2
+
+                # Draw background rectangle for text
+                draw.rectangle(
+                    [text_x - 1, text_y - 1, text_x + text_width + 1, text_y + text_height + 1],
+                    fill='yellow',
+                    outline='black'
+                )
+
+                # Draw text
+                draw.text(
+                    (text_x, text_y),
+                    text,
+                    fill='black',
+                    font=font
+                )
+
+        img.save(output_path)
+        return img
+
+    def get_table_grid(self, output_path=''):
+        """
+        Crop and save TKwwDBGrid from screenshot.
+
+        Args:
+            output_path: Path to save the cropped grid image
+        """
+
+        screenshot = self.ui_action.screenshot()
+        current_window = self.windows_operator.get_active_window_info()
+
+        kr_x, kr_y, kr_w, kr_h = self.element_pos["kroll_window"]
+
+        window_content = current_window.get('window_content', [])
+
+        for window in window_content:
+            if window.get('class_name') == 'TKwwDBGrid' and window.get('is_visible', 0):
+                coords = window.get('coords')
+                size = window.get('size')
+
+                if coords and size:
+                    x, y = coords
+                    w, h = size
+
+                    # Adjust coordinates relative to Kroll window
+                    x = x - kr_x
+                    y = y - kr_y
+
+                    # Crop the grid area
+                    cropped = screenshot.crop((x, y, x + w, y + h))
+
+                    # Save cropped image
+                    if output_path:
+                        cropped.save(output_path)
+
+                    return cropped
+
+        return None

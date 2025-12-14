@@ -178,7 +178,7 @@ if __name__ == "__main__":
     EXE = r"local_run.py"
 
     # Choose an action: "upload" | "batch" | "collect"
-    ACTION = "upload"
+    ACTION = "batch"
 
     # Required TOML config for all actions
     CONFIG_PATH = r"automation_engine\configs\pharmacy_config.toml"
@@ -189,14 +189,21 @@ if __name__ == "__main__":
     # ---- Action-specific knobs -------------------------------------------- #
     # Upload
     UPLOAD_PATH = r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\Dec 03\DR1.pdf"
-    UPLOAD_PATH = r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\dec 07\DS20.pdf"
+    UPLOAD_PATH = r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\dec 12 mini\DT7.pdf"
     # UPLOAD_PATH = r"C:\Users\parag\AppData\Roaming\NutraMate\storage\NBLY\Ewktl.pdf"
 
     # Batch (space-separated folders after --folders)
     BATCH_FOLDERS = [
-        r"C:\data\prescriptions\p1",
-        r"C:\data\prescriptions\p2",
-        r"D:\more\prescriptions\p3",
+        # r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\dec 12 mini\DT1.pdf",
+        # r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\dec 12 mini\DT2.pdf",
+        # r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\dec 12 mini\DT3.pdf",
+        # r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\dec 12 mini\DT4.pdf",
+        # r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\dec 12 mini\DT5.pdf",
+        r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\dec 12 mini\DT6.pdf",
+        r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\dec 12 mini\DT7.pdf",
+        r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\dec 12 mini\DT8.pdf",
+        r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\dec 12 mini\DT9.pdf",
+        r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\dec 12 mini\DT10.pdf",
     ]
     START_OVER = True  # False -> adds --no-start-over
 
