@@ -309,19 +309,6 @@ class KrollUploadPrescription:
                 self.response_message = f"Unable to find the button '{jd_call}'."
                 return self._return_response(return_type="error")
 
-            search_for = ["are you sure?"]
-            look_in_grids = [1]
-            search_result = self._find_words_positions(search_for, look_in_grids)
-            search_set = set(search_for)
-
-            for w in search_result:
-                if w.get("word") in search_set and w.get("positions"):
-                    message = f"A refill/copy to new todo item already exists for this Rx"
-                    self.logging.info(message)
-                    self.ui_action.action("left")
-                    self.ui_action.action("space")
-                    self.ui_action.sleep()
-
             pres_filled = False
             for _ in range(self.default_retry):
                 self.ui_action.sleep()
@@ -329,29 +316,36 @@ class KrollUploadPrescription:
                 current_window_title = current_window.get("title")
                 self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
 
+                current_window_geom = current_window.get("geometry")
+                if current_window_geom != self.element_pos["kroll_window"]:
+
+                    is_pop_up = self._check_pop_up_window(labels=["OK"])
+                    if is_pop_up:
+                        current_window = self.windows_operator.get_active_window_info()
+                        current_window_title = current_window.get("title")
+                        self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
+
+                        if "Rx Dropoff Form" in current_window_title:
+                            self.response_message = f"A refill/copy to new todo item already exists for this Rx"
+                            break
+
+                        continue
+
                 buttons = self.filter_controls_by_text(
                     current_window.get("window_content", []),
                     labels=["Fill Later"],
                     partial_match=True,
-
                 )
                 button = buttons["Fill Later"]
-                if not button:
-                    pres_filled = True
-                    break
-
-                current_window_geom = current_window.get("geometry")
-                if current_window_geom != self.element_pos["kroll_window"]:
-                    is_pop_up = self._check_pop_up_window(labels=["OK"])
-                    if is_pop_up:
-                        continue
-
-                if current_window_geom == self.element_pos["kroll_window"] and "Patient" in current_window_title:
+                if not button or (
+                        current_window_geom == self.element_pos["kroll_window"] and "Patient" in current_window_title
+                ):
                     pres_filled = True
                     break
 
             if not pres_filled:
-                self.response_message = f"Something went wrong. Unable to verify whether the prescription is filled."
+                if not self.response_message:
+                    self.response_message = f"Something went wrong. Unable to verify whether the prescription is filled."
                 return self._return_response(return_type="error")
 
             process_end_time = time.time() - process_start_time
@@ -433,71 +427,51 @@ class KrollUploadPrescription:
             return False
 
         # open starting page of Kroll
-        if self.start_over:
+        # if self.start_over:
+        start_screen = False
+        for _ in range(self.default_retry):
+            self.ui_action.alt_hotkey("x")
 
-            start_screen = False
+            current_window = self.windows_operator.get_active_window_info()
+            current_window_title = current_window.get("title")
+            self.logging.info(f"[Open Kroll] Current Window: {current_window_title}")
+
+            if "Start Screen" in current_window_title:
+                start_screen = True
+                break
+
+            self.ui_action.sleep()
+
+        if start_screen:
+            x, y, w, h = self.element_pos["kroll_window"]
+            cx = int(x + w / 2)
+            cy = int(y + h / 2)
+
             for _ in range(self.default_retry):
-                self.ui_action.alt_hotkey("x")
+                self.ui_action.sleep()
+                self.ui_action.click_at(cx, cy)
 
+                is_pop_up = self._check_pop_up_window(labels=["No", "OK"])
+                if is_pop_up:
+                    continue
+
+                break
+
+            pat_search = "Pat Search"
+            self.ui_action.action("f3")
+            for _ in range(self.default_retry):
                 current_window = self.windows_operator.get_active_window_info()
                 current_window_title = current_window.get("title")
-                self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
+                self.logging.info(f"[Open Kroll] Current Window: {current_window_title}")
 
-                if "Start Screen" in current_window_title:
-                    start_screen = True
-                    break
-
-                self.ui_action.sleep()
-
-            if start_screen:
-                x, y, w, h = self.element_pos["kroll_window"]
-                cx = int(x + w / 2)
-                cy = int(y + h / 2)
-
-                for _ in range(self.default_retry):
-                    self.ui_action.click_at(cx, cy)
-
-                    self._validate_kroll_screen()
-                    is_pop_up = self._check_pop_up_window(labels=["No", "OK"])
-                    if is_pop_up:
-                        continue
-
-                return True
-
-            self.response_message = ("Start screen (Alt+X) could not be opened. "
-                                     "Close any pop-ups, and if Kroll is stuck, end it from Task Manager and restart. "
-                                     "After that, run the automation again.")
-        else:
-            last_step = self.automation_flow["process_last_step"]
-            if not last_step or last_step == "loaded-kroll":
-                self.ui_action.alt_hotkey("x")
-                current_screen = self._get_current_screen(looking_for=["kroll_screen"])
-                if current_screen == "kroll_screen":
+                if pat_search in current_window_title:
                     return True
 
-            elif last_step == "selected-patient":
-                current_screen = self._get_current_screen(looking_for=["drop_off"], action_cmd="f11")
-                if current_screen == "drop_off":
-                    return True
+            return False
 
-            elif last_step in ["selected-doctor", "uploaded-script-file", "selected-drugs"]:
-                current_screen = self._get_current_screen(looking_for=["drop_off", "upload_prescription"])
-                if current_screen == "upload_prescription":
-                    for _ in range(self.default_retry):
-                        self.ui_action.action("esc")
-                        self.ui_action.sleep()
-
-                        current_screen = self._get_current_screen(looking_for=["drop_off", "upload_prescription"])
-                        if current_screen == "drop_off":
-                            break
-
-                self.ui_action.action("f11")
-                current_screen = self._get_current_screen(looking_for=["drop_off"])
-                if current_screen == "drop_off":
-                    return True
-
-            elif last_step in ["selected-drugs", "completed"]:
-                self.response_message = "Prescription details have already been updated."
+        self.response_message = ("Start screen (Alt+X) could not be opened. "
+                                 "Close any pop-ups, and if Kroll is stuck, end it from Task Manager and restart. "
+                                 "After that, run the automation again.")
 
         return False
 
@@ -511,13 +485,14 @@ class KrollUploadPrescription:
         # search patient using phn
         patient_phn = self.pr_data["Patient-Details"]["PHN"].replace(" ", "")
         if patient_phn:
-            self.ui_action.write_text(text=patient_phn)
-            self.ui_action.action(action="f3")
+            self.ui_action.write_text(text=patient_phn, action="enter")
+            self.ui_action.action("enter")
+            self.ui_action.sleep()
 
             for _ in range(self.default_retry):
                 current_window = self.windows_operator.get_active_window_info()
                 current_window_title = current_window.get("title")
-                self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
+                self.logging.info(f"[Open Patient] Current Window: {current_window_title}")
 
                 if pat_profile in current_window_title:
                     self.logging.info("Found patient using PHN.")
@@ -540,12 +515,12 @@ class KrollUploadPrescription:
                 patient_name = f"{last_part},{first_part}"
 
                 self.ui_action.write_text(text=patient_name, action="enter")
-                self.ui_action.action(action="f3")
+                self.ui_action.sleep()
 
                 for _ in range(self.default_retry):
                     current_window = self.windows_operator.get_active_window_info()
                     current_window_title = current_window.get("title")
-                    self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
+                    self.logging.info(f"[Open Patient] Current Window: {current_window_title}")
 
                     if pat_profile in current_window_title:
                         self.logging.info("Found patient directly using patient name")
@@ -583,7 +558,7 @@ class KrollUploadPrescription:
 
                 current_window = self.windows_operator.get_active_window_info()
                 current_window_title = current_window.get("title")
-                self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
+                self.logging.info(f"[Open Patient] Current Window: {current_window_title}")
 
                 if pat_profile in current_window_title:
                     return True
@@ -597,11 +572,11 @@ class KrollUploadPrescription:
 
         current_window = self.windows_operator.get_active_window_info()
         current_window_title = current_window.get("title")
-        self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
+        self.logging.info(f"[Pop-up] Current Window: {current_window_title}")
 
         current_window_geom = current_window.get("geometry")
         if current_window_geom != self.element_pos["kroll_window"]:
-            self.logging.info("[ATTACH Rx] Popup detected.")
+            self.logging.info("[Pop-up] Popup detected.")
             buttons = self.filter_controls_by_text(
                 current_window.get("window_content", []),
                 labels=labels,
@@ -1710,11 +1685,11 @@ class KrollUploadPrescription:
                 f"Form={row['FormSimilarity']:.2f})"
             )
 
-        # Filter top candidates (within 1% tolerance of max score)
+        # Filter top candidates (within 3% tolerance of max score)
         max_score = search_list["CompositeScore"].max()
-        top_candidates = search_list[search_list["CompositeScore"] >= (max_score - 0.01)].copy()
+        top_candidates = search_list[search_list["CompositeScore"] >= (max_score - 0.03)].copy()
 
-        self.logging.info(f"\nTop candidates (score >= {max_score - 0.01:.4f}):")
+        self.logging.info(f"\nTop candidates (score >= {max_score - 0.03:.4f}):")
         self.logging.info(
             f"{top_candidates[['DIN', col_name, 'Strength', 'Form', 'CompositeScore', 'OnHand']].to_markdown()}"
         )
@@ -2823,12 +2798,15 @@ class KrollUploadPrescription:
 
     @staticmethod
     def _update_ocr_records_din(records):
-        for r_ix, record in enumerate(records):
-            din = record["DIN"]
-            digits = re.sub(r"\D", "", str(din))
-            records[r_ix]["DIN"] = str(digits).zfill(8)
+        new_records = []
+        for record in records:
+            din = record.get("DIN")
+            if din:
+                digits = re.sub(r"\D", "", str(din))
+                record["DIN"] = digits.zfill(8)
+                new_records.append(record)
 
-        return records
+        return new_records
 
     def _words_similarity(self, word1: str, word2: str, operation: str) -> float:
         word1 = re.sub(r"\s+", " ", str(word1).lower().strip())
