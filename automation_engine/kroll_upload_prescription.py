@@ -24,7 +24,7 @@ from datetime import datetime
 from contextlib import ExitStack
 from rapidfuzz import process, fuzz
 from typing import Dict, Tuple, List, Optional
-from PIL import Image, ImageDraw, ImageFont
+from PIL import ImageDraw, ImageFont
 
 from .logger import Logger
 from .ui_actions import UIAction
@@ -359,15 +359,6 @@ class KrollUploadPrescription:
             self.response_message = e
             return self._return_response(return_type="error")
 
-    def _validate_kroll_screen(self):
-        current_window = self.windows_operator.get_active_window_info()
-        current_window_title = current_window.get("title")
-        current_window_hwnd = current_window.get("hwnd")
-        self.logging.info(f"[Validate Kroll] Current Window: [{current_window_hwnd}] {current_window_title}")
-
-        if current_window_hwnd != self.kroll_hwnd:
-            self.windows_operator.bring_window_up(self.kroll_hwnd)
-
     def _step1__open_kroll_window(self) -> bool:
 
         # check pharmacy drug database, before proceeding
@@ -487,9 +478,13 @@ class KrollUploadPrescription:
         if patient_phn:
             self.ui_action.write_text(text=patient_phn, action="enter")
             self.ui_action.action("enter")
-            self.ui_action.sleep()
 
+            still_on_search = 0
             for _ in range(self.default_retry):
+                if still_on_search == 3:
+                    break
+
+                self.ui_action.sleep()
                 current_window = self.windows_operator.get_active_window_info()
                 current_window_title = current_window.get("title")
                 self.logging.info(f"[Open Patient] Current Window: {current_window_title}")
@@ -499,7 +494,7 @@ class KrollUploadPrescription:
                     patient_found = True
                     break
                 elif pat_search in current_window_title:
-                    break
+                    still_on_search += 1
 
         patient_name = ""
         if not patient_found:
@@ -603,47 +598,37 @@ class KrollUploadPrescription:
             if word["word"] == "ward" and len(word["positions"]):
                 self.patient_info["in_nursing_home"] = True
 
-            if word["word"] == "birthdate" and len(word["positions"]):
-                birth_date_pos = word["positions"][0]["pos_details"]["position"]
-                if birth_date_pos:
-                    cx, cy, cxx, cyy = word["positions"][0]["pos_details"]["coordinate"]
-                    cw_half = cxx - cx
-                    px = int(cxx + cw_half)
-                    _, py = birth_date_pos
-                    px += self.element_pos["kroll_window"][0]
-                    py += self.element_pos["kroll_window"][1]
+        self.ui_action.ctrl_hotkey("b")
+        for _ in range(self.default_retry):
+            try:
+                self.ui_action.sleep(0.1)
+                self.ui_action.ctrl_hotkey("c")
+                dob_d = pyperclip.paste()
 
-                    for _ in range(self.default_retry):
-                        try:
-                            self.ui_action.double_click_at(px, py)
-                            self.ui_action.sleep(0.01)
-                            self.ui_action.ctrl_hotkey("c")
-                            dob_d = pyperclip.paste()
+                self.ui_action.sleep(0.1)
+                self.ui_action.action("right")
+                self.ui_action.ctrl_hotkey("c")
+                dob_m = pyperclip.paste()
 
-                            self.ui_action.sleep(0.01)
-                            self.ui_action.action("right")
-                            self.ui_action.ctrl_hotkey("c")
-                            dob_m = pyperclip.paste()
+                self.ui_action.sleep(0.1)
+                self.ui_action.action("right")
+                self.ui_action.ctrl_hotkey("c")
+                dob_y = pyperclip.paste()
 
-                            self.ui_action.sleep(0.01)
-                            self.ui_action.action("right")
-                            self.ui_action.ctrl_hotkey("c")
-                            dob_y = pyperclip.paste()
+                dob = f"{dob_d}/{dob_m}/{dob_y}"
 
-                            dob = f"{dob_d}/{dob_m}/{dob_y}"
+                self.logging.info(f"DOB: {dob}")
 
-                            self.logging.info(f"DOB: {dob}")
+                dob_date = datetime.strptime(dob, "%d/%m/%Y").date()
+                today = datetime.today().date()
 
-                            dob_date = datetime.strptime(dob, "%d/%m/%Y").date()
-                            today = datetime.today().date()
-
-                            # Calculate age
-                            self.patient_info["age"] = today.year - dob_date.year - (
-                                    (today.month, today.day) < (dob_date.month, dob_date.day)
-                            )
-                            break
-                        except ValueError:
-                            pass
+                # Calculate age
+                self.patient_info["age"] = today.year - dob_date.year - (
+                        (today.month, today.day) < (dob_date.month, dob_date.day)
+                )
+                break
+            except ValueError:
+                pass
 
         self.logging.info(f"Patient is in Nursing Home: {self.patient_info["in_nursing_home"]}")
         self.logging.info(f"Patient Age: {self.patient_info["age"]}")
@@ -802,7 +787,7 @@ class KrollUploadPrescription:
         current_screen = self._get_current_screen(looking_for=["upload_prescription", "select_prescription"])
         if current_screen in ["upload_prescription", "select_prescription"]:
 
-            rx_added = False
+            add_pres_path = False
             for _ in range(self.default_retry * 3):
                 self.ui_action.sleep()
                 current_window = self.windows_operator.get_active_window_info()
@@ -813,21 +798,15 @@ class KrollUploadPrescription:
                 if current_window_geom == self.element_pos["kroll_window"]:
                     continue
 
-                if "Open" in current_window_title:
-                    self.ui_action.sleep()
-                    prescription_added = self._write_prescription_path()
-                    if prescription_added:
-                        rx_added = True
-                        break
-
                 if "Scan Image" in current_window_title:
                     self.ui_action.ctrl_hotkey("l")
                     self.ui_action.action("o")
-                    continue
+                    add_pres_path = True
+                    break
 
                 buttons = self.filter_controls_by_text(
                     current_window.get("window_content", []),
-                    labels=["CANCEL", "OK"]
+                    labels=["CANCEL", "OK", "Stop"]
                 )
 
                 for _, button in buttons.items():
@@ -836,7 +815,23 @@ class KrollUploadPrescription:
                         self.ui_action.click_at(px, py)
                         break
 
-            self.logging.info(f"[ATTACH Rx] Prescription Added.")
+            self.logging.info(f"[ATTACH Rx] Screen to add path?: {add_pres_path}")
+
+            rx_added = False
+            for _ in range(self.default_retry * 3):
+                self.ui_action.sleep()
+                current_window = self.windows_operator.get_active_window_info()
+                current_window_title = current_window.get("title")
+                self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
+
+                if "Open" in current_window_title:
+                    self.ui_action.sleep()
+                    prescription_added = self._write_prescription_path()
+                    if prescription_added:
+                        rx_added = True
+                        break
+
+            self.logging.info(f"[ATTACH Rx] Prescription Added?: {rx_added}")
 
             rx_saved = False
             if rx_added:
@@ -881,29 +876,14 @@ class KrollUploadPrescription:
                         self.ui_action.sleep()
                         break
 
-            self.logging.info(f"[ATTACH Rx] Prescription Saved.")
+            self.logging.info(f"[ATTACH Rx] Prescription Saved?: {rx_saved}")
 
             if rx_saved:
                 x, y, w, h = self.element_pos["kroll_window"]
                 cx = int(x + w / 2)
                 cy = int(y + h / 2)
 
-                # Get number of meds per page
                 meds = self.pr_data.get("Medicine-Details", []) or []
-
-                # Start with all pages from 1, page_count initialized to 0
-                # page_totals = {p: 0 for p in range(1, page_count + 1)}
-
-                # Count meds per page; default PageNum to 1 if missing/invalid
-                # for item in meds:
-                #     p = item.get("PageNum", 1)
-                #     try:
-                #         p = int(p)
-                #     except (TypeError, ValueError):
-                #         p = 1
-                #     if p < 1:
-                #         p = 1
-                #     page_totals[p] = page_totals.get(p, 0) + 1  # keep counts even if p > page_count
 
                 page_totals = {1: len(meds)}
                 self.logging.info(f"Rx Count Per Page: {page_totals}")
@@ -917,19 +897,6 @@ class KrollUploadPrescription:
                     self.ui_action.write_text(rx_count)
                     self.ui_action.shift_hotkey("tab")
 
-                    # if page_num < page_count:
-                    #     self.ui_action.ctrl_hotkey("right")
-                    #     self.ui_action.sleep()
-
-                # for _, rx_count in list(page_totals.items())[-2::-1]:
-                #     if not rx_count:
-                #         break
-                #     self.ui_action.ctrl_hotkey("left")
-                # self.ui_action.ctrl_hotkey("d")
-                # [self.ui_action.action("tab") for _ in range(9)]
-                # self.ui_action.action("up")
-
-                # self.ui_action.ctrl_hotkey("d")
                 return True
 
         self.response_message = ("Unable to upload the prescription file. "
@@ -1750,21 +1717,18 @@ class KrollUploadPrescription:
                             table_status, table_message, table_data, _ = ui_web_agent.extract_table_data(
                                 "generic_equivalent")
 
-                            if table_status == "failed":
-                                self.rx_comment += " GE Table Error;"
-
                             if not table_data:
                                 break
 
                             # Append unique records
-                            records = self._update_ocr_records_din([table_data[key] for key in table_data])
-                            for record in records:
+                            print(table_data)
+                            for record in table_data.values():
                                 din = record.get("DIN")
                                 if din and din not in seen:
                                     seen.add(din)
                                     unique_records.append(record)
 
-                            if len(records) < 8:
+                            if len(table_data) < 8:
                                 break
 
                             # Scroll down and check similarity
@@ -2649,7 +2613,6 @@ class KrollUploadPrescription:
         self.logging.save_log(self.pharmacy_id, prescription_id)
 
         available_windows = self.windows_operator.get_all_windows()
-        print(available_windows)
         ui_hwnd = ""
         for win in available_windows:
             if SCRIPT_TITLE in win["title"]:
@@ -2795,18 +2758,6 @@ class KrollUploadPrescription:
         """
         m = NUMBER_RE.search(text)
         return m.group(0) if m else ''
-
-    @staticmethod
-    def _update_ocr_records_din(records):
-        new_records = []
-        for record in records:
-            din = record.get("DIN")
-            if din:
-                digits = re.sub(r"\D", "", str(din))
-                record["DIN"] = digits.zfill(8)
-                new_records.append(record)
-
-        return new_records
 
     def _words_similarity(self, word1: str, word2: str, operation: str) -> float:
         word1 = re.sub(r"\s+", " ", str(word1).lower().strip())

@@ -28,6 +28,8 @@ from .microservices import prescription_extraction
 from . import ENCRYPT_ENDPOINT, SCRIPT_TITLE
 
 
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+KROLL_ID_FILE = os.path.join(BASE_DIR, ".kwid")
 _KROLL_TITLE_RE = re.compile(r'^\d+-.*')
 
 
@@ -67,6 +69,9 @@ class CollectInboundData:
         self.ui_action = UIAction(self.logging)
         kr_w, kr_h = self.ui_action.screen_size
 
+        self.windows_operator = WinSoftwareManager(self.logging)
+        self.kroll_hwnd = 0
+
         self.element_pos = {
             "kroll_window": [0, 0, kr_w, kr_h],  # x, y, w, h,
             "disp_qty": [],
@@ -76,7 +81,6 @@ class CollectInboundData:
         load_inbound_cnf = config_data.get("upload_prescription", {})
         self.recent_first = load_inbound_cnf.get("recent_first", False)
         self.show_inbound = load_inbound_cnf.get("show_inbound", "Pending")
-
 
         self.llm_model_version = config_data.get("extraction", {}).get("model", None)
         self.logging.info(f"LLM Model Version: {self.llm_model_version}")
@@ -149,32 +153,57 @@ class CollectInboundData:
 
         # open kroll software
         try:
-            manager = WinSoftwareManager(keyword="", logger=self.logging)
-            kroll_app = manager.get_kroll_window()
-            self.logging.info(f"Kroll App: {kroll_app}")
-            if not kroll_app:
-                self.response_message = "Kroll not found. Please open the application."
+            if os.path.exists(KROLL_ID_FILE):
+                with open(KROLL_ID_FILE, "r") as f:
+                    data = json.load(f)
+                    kroll_hwnd = data.get("hwnd")
+                    kroll_available = self.windows_operator.is_window_available(kroll_hwnd)
+                    if kroll_available.get('available'):
+                        self.kroll_hwnd = kroll_hwnd
+                        self.logging.info(f"Kroll HWND Existed: {kroll_hwnd}")
+
+            if not self.kroll_hwnd:
+                kroll_app = self.windows_operator.get_kroll_window()
+                if kroll_app:
+                    self.kroll_hwnd = kroll_app.get('hwnd')
+
+                    with open(KROLL_ID_FILE, "w") as f:
+                        json.dump({"hwnd": self.kroll_hwnd}, f)
+                    self.logging.info(f"Created Kroll HWND: {self.kroll_hwnd}")
+
+            if not self.kroll_hwnd:
+                self.response_message = "Kroll not found. Please open and login the application."
                 return False
 
-            self.element_pos["kroll_window"] = kroll_app.get('geometry')
-            self.ui_action.update_coors(self.element_pos["kroll_window"])
+            self.windows_operator.bring_window_up(self.kroll_hwnd)
+
+            current_window = self.windows_operator.get_active_window_info()
+            self.element_pos["kroll_window"] = current_window.get('geometry')
             self.logging.info(f"Kroll window coordinates (x,y,w,h): {self.element_pos["kroll_window"]}")
+
+            if not all(self.element_pos["kroll_window"][2:]):
+                self.response_message = "Unable to open kroll window coordinates. Please try again."
+                return False
+
+            self.ui_action.update_coors(self.element_pos["kroll_window"])
+
         except Exception as e:
             self.logging.info(f"Error: {e}")
             self.response_message = "Kroll found but failed to open. Please retry (logged in) or contact support."
             return False
 
+        # open starting page of Kroll
         for _ in range(self.default_retry):
             self.ui_action.alt_hotkey("x")
-            self.ui_action.sleep()
 
-            current_window = manager.get_active_window_info()
+            current_window = self.windows_operator.get_active_window_info()
             current_window_title = current_window.get("title")
-
-            self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
+            self.logging.info(f"[Open Kroll] Current Window: {current_window_title}")
 
             if "Start Screen" in current_window_title:
                 return True
+
+            self.ui_action.sleep()
 
         self.response_message = ("Start screen (Alt+X) could not be opened. "
                                  "Close any pop-ups, and if Kroll is stuck, end it from Task Manager and restart. "
@@ -188,8 +217,7 @@ class CollectInboundData:
         inbound_documents: list[str] = []
 
         # Select inbound on Alt+X page
-        manager = WinSoftwareManager(keyword="", logger=self.logging)
-        current_window = manager.get_active_window_info()
+        current_window = self.windows_operator.get_active_window_info()
         current_window_title = current_window.get("title")
         self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
 
@@ -260,10 +288,7 @@ class CollectInboundData:
         doc_visited = 0
         start_point = 0
 
-        manager = WinSoftwareManager(keyword="", logger=self.logging)
-
         while True:
-
             # Random name for the document
             current_doc_path = os.path.join(self.inbound_storage_folder, f"{self._generate_random_name()}.pdf")
 
@@ -272,7 +297,7 @@ class CollectInboundData:
             printer_option_opened = False
             for _ in range(self.default_retry):
                 self.ui_action.sleep()
-                current_window = manager.get_active_window_info()
+                current_window = self.windows_operator.get_active_window_info()
                 current_window_title = current_window.get("title")
                 self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
 
@@ -295,7 +320,7 @@ class CollectInboundData:
                     break
 
                 self.ui_action.sleep()
-                current_window = manager.get_active_window_info()
+                current_window = self.windows_operator.get_active_window_info()
                 buttons = self.filter_controls_by_text(
                     current_window.get("window_content", []),
                     labels=["Microsoft Print To PDF"],
@@ -307,7 +332,7 @@ class CollectInboundData:
                         ms_pdf = True
 
             if not ms_pdf:
-                current_window = manager.get_active_window_info()
+                current_window = self.windows_operator.get_active_window_info()
                 buttons = self.filter_controls_by_text(
                     current_window.get("window_content", []),
                     labels=["Cancel", "OK"],
@@ -328,7 +353,7 @@ class CollectInboundData:
 
             for _ in range(self.default_retry):
                 self.ui_action.sleep()
-                current_window = manager.get_active_window_info()
+                current_window = self.windows_operator.get_active_window_info()
                 current_window_title = current_window.get("title")
 
                 if "Save Print Output As" in current_window_title:
@@ -338,7 +363,7 @@ class CollectInboundData:
             file_saved = False
             for _ in range(self.default_retry):
                 self.ui_action.sleep()
-                current_window = manager.get_active_window_info()
+                current_window = self.windows_operator.get_active_window_info()
                 current_window_title = current_window.get("title")
                 self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
 
@@ -370,6 +395,9 @@ class CollectInboundData:
                 self.response_message = "Document maybe too large, taking longer time to save!"
                 return False, inbound_documents
 
+            self.windows_operator.bring_window_up(self.kroll_hwnd)
+            self.ui_action.sleep()
+
             # If identical to previous inbound doc, delete and stop
             if inbound_documents:
                 last_doc_path = inbound_documents[-1]
@@ -386,7 +414,7 @@ class CollectInboundData:
                 if content_match:
                     os.remove(current_doc_path)
                     self.logging.info(f"Last 2 PDF files are identical. Removed: {current_doc_path}")
-                    return False, inbound_documents
+                    return True, inbound_documents
 
             # New document → upload & create work item
             number_of_docs += 1
@@ -411,7 +439,7 @@ class CollectInboundData:
 
                     for _ in range(self.default_retry):
                         self.ui_action.sleep()
-                        current_window = manager.get_active_window_info()
+                        current_window = self.windows_operator.get_active_window_info()
                         current_window_title = current_window.get("title")
                         self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
 
@@ -555,6 +583,8 @@ class CollectInboundData:
         self.logging.info(f"Inbound Document #{doc_ix} moved to work item.")
         return True
 
+    # -------------------- Utilities --------------------
+
     @staticmethod
     def filter_controls_by_text(window_content, labels, check_visible=True, check_enabled=True, check_size=True,
                                 partial_match=False):
@@ -644,21 +674,6 @@ class CollectInboundData:
 
         return mid_x, mid_y
 
-    # -------------------- Utilities --------------------
-    @staticmethod
-    def _encrypt_temp_and_save_old(tmp_path: str, final_path: str, filename: str, mime: str) -> None:
-        """Stream-encrypt tmp_path via REST and store ciphertext to final_path."""
-        with open(tmp_path, "rb") as plain_file, requests.post(
-            ENCRYPT_ENDPOINT,
-            files={"file": (filename, plain_file, mime)},
-            stream=True,
-            timeout=60,
-        ) as resp:
-            resp.raise_for_status()
-            with open(final_path, "wb") as cipher_out:
-                for chunk in resp.iter_content(chunk_size=8192):
-                    cipher_out.write(chunk)
-
     def _find_words_positions(
             self, search_for: list, look_in_grids: list = None, right_node=0
     ) -> list:
@@ -682,37 +697,6 @@ class CollectInboundData:
             self.logging.info(f"Filtered Word List: {search_result}")
 
         return search_result
-
-    def _get_current_screen(
-            self, looking_for: list = None, retry: int = 0, action_cmd: str = "", repeat_action: bool = False
-    ):
-
-        if not retry:
-            retry = self.default_retry
-
-        if len(action_cmd):
-            self.ui_action.action(action_cmd)
-        current_screen = self._on_which_screen()
-
-        for _ in range(retry):
-            if current_screen in looking_for:
-                break
-
-            if repeat_action and len(action_cmd):
-                self.ui_action.action(action_cmd)
-
-            current_screen = self._on_which_screen()
-
-        return current_screen
-
-    def _on_which_screen(self):
-        self.ui_action.sleep(1)
-
-        screenshot = self.ui_action.screenshot()
-        ui_web_agent = UIAnalysis(screenshot, logger=self.logging)
-        screen_name = ui_web_agent.on_which_screen()
-
-        return screen_name
 
     def _detect_green_or_red(
             self, img, coordinate, smin=80, vmin=60, green_deg_tol=22, red_deg_tol=16, expand_times=0
@@ -776,10 +760,14 @@ class CollectInboundData:
         log_function(self.response_message)
         self.logging.save_log(self.pharmacy_id)
 
-        manager = WinSoftwareManager(keyword=SCRIPT_TITLE, logger=self.logging)
-        manager.get_all_titles()
+        available_windows = self.windows_operator.get_all_windows()
+        ui_hwnd = ""
+        for win in available_windows:
+            if SCRIPT_TITLE in win["title"]:
+                ui_hwnd = win["hwnd"]
+
         full_screen = SCRIPT_TITLE == "NutraMate AI"
-        manager.open_software(full_screen=full_screen)
+        self.windows_operator.bring_window_up(ui_hwnd, full_screen=full_screen)
 
         response = {
             return_type: self.response_message,
