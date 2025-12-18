@@ -400,7 +400,7 @@ class KrollUploadPrescription:
                 self.response_message = "Kroll not found. Please open and login the application."
                 return False
 
-            self.windows_operator.bring_window_up(self.kroll_hwnd)
+            self.windows_operator.bring_window_up(self.kroll_hwnd, center=True)
 
             current_window = self.windows_operator.get_active_window_info()
             self.element_pos["kroll_window"] = current_window.get('geometry')
@@ -788,7 +788,7 @@ class KrollUploadPrescription:
         if current_screen in ["upload_prescription", "select_prescription"]:
 
             add_pres_path = False
-            for _ in range(self.default_retry * 3):
+            for _ in range(self.default_retry):
                 self.ui_action.sleep()
                 current_window = self.windows_operator.get_active_window_info()
                 current_window_title = current_window.get("title")
@@ -818,7 +818,7 @@ class KrollUploadPrescription:
             self.logging.info(f"[ATTACH Rx] Screen to add path?: {add_pres_path}")
 
             rx_added = False
-            for _ in range(self.default_retry * 3):
+            for _ in range(self.default_retry):
                 self.ui_action.sleep()
                 current_window = self.windows_operator.get_active_window_info()
                 current_window_title = current_window.get("title")
@@ -835,7 +835,7 @@ class KrollUploadPrescription:
 
             rx_saved = False
             if rx_added:
-                for _ in range(self.default_retry * 3):
+                for _ in range(self.default_retry):
                     self.ui_action.sleep()
                     current_window = self.windows_operator.get_active_window_info()
                     current_window_title = current_window.get("title")
@@ -1130,6 +1130,7 @@ class KrollUploadPrescription:
         if not sub_step_status:
             return False
 
+
         # save rx
         self.ui_action.ctrl_hotkey("d")
         self.ui_action.ctrl_hotkey("s")
@@ -1205,6 +1206,14 @@ class KrollUploadPrescription:
 
                         # Step 2: Take the first filtered item if available
                         new_drug_db = filtered[0] if filtered else None
+
+                        new_rx_strength = rx_data.get("Strength", "")
+                        self.logging.info(
+                            f"Check Strength Similarity: [new_rx_strength {new_rx_strength} | asked_strength {rx_strength}]"
+                        )
+                        strength_similarity = self._words_similarity(existed_rx_strength, rx_strength, "Strength")
+                        if strength_similarity < 0.91:
+                            new_drug_db = {}
 
         self.logging.info(f"New Drug Needed?: {change_drug}")
         self.logging.info(f"Copy-over Rx: {existed_rx}")
@@ -1404,15 +1413,17 @@ class KrollUploadPrescription:
             self.response_message = "Not found any data for drug search."
             return rx_found, drop_off_screen, rx_inactive
 
-        self.ui_action.write_text(text=rx_search)
-        self.ui_action.sleep(0.5)
-        self.ui_action.action("enter")
+        self.ui_action.write_text(text=rx_search, action="enter")
         self.ui_action.sleep()
 
-        is_pop_up = self._check_pop_up_window(labels=["No"])
-        if is_pop_up:
-            self.response_message = f"Too many drugs to search using `{rx_search}`, for {rx_data.get("DrugName", "")}"
-            return rx_found, drop_off_screen, rx_inactive
+        for _ in range(self.default_retry):
+            is_pop_up = self._check_pop_up_window(labels=["No"])
+            if is_pop_up:
+                # self.response_message = f"Too many drugs to search using `{rx_search}`, for {rx_data.get("DrugName", "")}"
+                # return rx_found, drop_off_screen, rx_inactive
+                continue
+
+            break
 
         current_screen = self._get_current_screen(looking_for=["drop_off", "drug_search_list", "drug_profile"])
         if current_screen != "drop_off":
@@ -1584,10 +1595,15 @@ class KrollUploadPrescription:
         if missing_dins:
             self.rx_comment += f" Missing DIN(s) {','.join(missing_dins)} in Drug Search;"
 
+        self.logging.info(f"Drugs Search List: {drugs_df.to_markdown()}")
+
         # Filter by combination drug type
         asked_generic_name = new_rx.get("generic_name")
         asked_strength = new_rx.get("strength")
         asked_combination_drug = self.is_combination_drug(asked_generic_name, asked_strength)
+        self.logging.info(
+            f"Asked Combination Drug? ({asked_generic_name},{asked_strength}):{asked_combination_drug}"
+        )
 
         search_list = drugs_df[drugs_df["CombinationDrug"] == asked_combination_drug].copy()
         if search_list.empty:
@@ -1907,19 +1923,14 @@ class KrollUploadPrescription:
                 missing_dins = []
                 for key in patient_rxs:
                     record = patient_rxs[key]
-                    digits = re.sub(r"\D", "", str(record["DIN"]))
-                    din = str(digits).zfill(8)
-                    patient_rxs[key]["DIN"] = din
+                    din = record.get("DIN", "")
 
-                    if din not in seen_dins:
+                    if din and din not in seen_dins:
                         seen_dins.add(din)
 
                         db_records = pharmacy_drugs.get_by_din(self.pharmacy_id, din)
                         drug_db = next((r for r in db_records if not r["is_active"]), db_records[0] if db_records else {})
                         if drug_db:
-                            form_val = drug_db.get("form", "") or ""
-                            m = re.match(r"^\w+", form_val)
-                            drug_db["form"] = m.group() if m else form_val
                             self.logging.info(f"Found DB info using {din}: {drug_db}")
 
                         else:
@@ -2031,19 +2042,23 @@ class KrollUploadPrescription:
                         asked_form = asked_form.split("(")[0]
 
                         unique_forms = search_list["Form"].unique()
-                        rxs_forms_similarity = [
-                            {uq_rx_form: self._words_similarity(uq_rx_form, asked_form, "Form")}
-                            for uq_rx_form in unique_forms
-                        ]
-                        self.logging.info(f"Unique Forms Similarities: {rxs_forms_similarity}")
-                        max_score = max(score for d in rxs_forms_similarity for score in d.values())
-                        top_forms = {form for d in rxs_forms_similarity for form, score in d.items() if
-                                     score == max_score}
-                        self.logging.info(
-                            f"Proceeding with Form(s): {', '.join(sorted(top_forms))} (score={max_score})")
+                        if not all(not s.strip() for s in unique_forms):
+                            rxs_forms_similarity = [
+                                {uq_rx_form: self._words_similarity(uq_rx_form, asked_form, "Form")}
+                                for uq_rx_form in unique_forms
+                            ]
+                            self.logging.info(f"Unique Forms Similarities: {rxs_forms_similarity}")
+                            max_score = max(score for d in rxs_forms_similarity for score in d.values())
+                            top_forms = {form for d in rxs_forms_similarity for form, score in d.items() if
+                                         score == max_score}
+                            self.logging.info(
+                                f"Proceeding with Form(s): {', '.join(sorted(top_forms))} (score={max_score})")
 
-                        search_list = search_list[search_list["Form"].isin(top_forms)]
-                        self.logging.info(f"# of Drugs to search after form filter: {search_list.shape[0]}")
+                            search_list = search_list[search_list["Form"].isin(top_forms)]
+                            self.logging.info(f"# of Drugs to search after form filter: {search_list.shape[0]}")
+                        else:
+                            max_score = 1
+                            top_forms = []
 
                         if max_score > 0.5:
                             col_name = "BrandName" if filtered_with == "brand" else "GenericName"
@@ -2064,11 +2079,12 @@ class KrollUploadPrescription:
                             self.logging.info(
                                 f"Most Similar {col_name}(s): {', '.join(sorted(top_names))} ({max_score})")
 
-                            if max_score < 0.7 and filtered_with == "generic":
+                            if max_score < 0.4 and filtered_with == "generic":
                                 filtered_with = "brand"
-                                self.logging.info(f"Comparing `{rx_name}` against BrandName column.")
-
                                 col_name = "BrandName"
+
+                                self.logging.info(f"Comparing `{rx_name}` against {col_name} column.")
+
                                 unique_drug_names = search_list[col_name].unique()
                                 rxs_generics_similarity = [
                                     {
@@ -2087,7 +2103,7 @@ class KrollUploadPrescription:
                                     f"Most Similar {col_name}(s): {', '.join(sorted(top_names))} ({max_score})")
 
                             # copy over most similar drug only if similarity greater then 70%
-                            if max_score > 0.7:     # 0.7
+                            if max_score > 0.4:     # 0.7
                                 search_list = search_list[search_list[col_name].isin(top_names)]
                                 self.logging.info(
                                     f"# of Drugs to search after filter using drug name: {search_list.shape[0]}"
@@ -2155,7 +2171,7 @@ class KrollUploadPrescription:
                                 self.logging.info(msg)
                                 self.rx_comment += f" {msg};"
                         else:
-                            self.rx_comment += (f" Closet form found {', '.join(sorted(top_forms))}({max_score}) "
+                            self.rx_comment += (f" Closest form found {', '.join(sorted(top_forms))}({max_score}) "
                                                 f"for {asked_form};")
                     else:
                         tag = "combination" if asked_combination_drug else "non-combination"
