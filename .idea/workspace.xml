@@ -7,8 +7,6 @@
     <list default="true" id="f36e48d6-f109-4311-baa2-fc3078bd81b5" name="Changes" comment="">
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/automation_engine/kroll_upload_prescription.py" beforeDir="false" afterPath="$PROJECT_DIR$/automation_engine/kroll_upload_prescription.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/automation_engine/win_software_controller.py" beforeDir="false" afterPath="$PROJECT_DIR$/automation_engine/win_software_controller.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/prescription_uploader.exe" beforeDir="false" afterPath="$PROJECT_DIR$/prescription_uploader.exe" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/run.py" beforeDir="false" afterPath="$PROJECT_DIR$/run.py" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
@@ -205,8 +203,8 @@
   <component name="SharedIndexes">
     <attachedChunks>
       <set>
-        <option value="bundled-js-predefined-d6986cc7102b-3aa1da707db6-JavaScript-PY-252.27397.106" />
-        <option value="bundled-python-sdk-4e2b1448bda8-9a97661f3031-com.jetbrains.pycharm.pro.sharedIndexes.bundled-PY-252.27397.106" />
+        <option value="bundled-js-predefined-d6986cc7102b-a71380e98a7c-JavaScript-PY-252.28238.29" />
+        <option value="bundled-python-sdk-a101402ee41c-968fe969f28a-com.jetbrains.pycharm.pro.sharedIndexes.bundled-PY-252.28238.29" />
       </set>
     </attachedChunks>
   </component>
@@ -232,7 +230,8 @@
       <workItem from="1765544945468" duration="40483000" />
       <workItem from="1765771656083" duration="28096000" />
       <workItem from="1766038465719" duration="11797000" />
-      <workItem from="1766060724060" duration="1816000" />
+      <workItem from="1766060724060" duration="2026000" />
+      <workItem from="1766144308291" duration="4812000" />
     </task>
     <servers />
   </component>

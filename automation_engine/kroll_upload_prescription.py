@@ -2061,9 +2061,14 @@ class KrollUploadPrescription:
                             top_forms = []
 
                         if max_score > 0.5:
-                            col_name = "BrandName" if filtered_with == "brand" else "GenericName"
-                            unique_drug_names = search_list[col_name].unique()
+                            if filtered_with == "brand":
+                                col_name = "BrandName"
+                                rx_name = rx_data.get("BrandName", "").split()[0]
+                            else:
+                                col_name = "GenericName"
+                                rx_name = rx_data.get("GenericName", "").split()[0]
 
+                            unique_drug_names = search_list[col_name].unique()
                             rxs_generics_similarity = [
                                 {
                                     uq_drug_name: self._words_similarity(
@@ -2079,9 +2084,10 @@ class KrollUploadPrescription:
                             self.logging.info(
                                 f"Most Similar {col_name}(s): {', '.join(sorted(top_names))} ({max_score})")
 
-                            if max_score < 0.4 and filtered_with == "generic":
+                            if max_score < 0.7 and filtered_with == "generic":
                                 filtered_with = "brand"
                                 col_name = "BrandName"
+                                rx_name = rx_data.get("BrandName", "").split()[0]
 
                                 self.logging.info(f"Comparing `{rx_name}` against {col_name} column.")
 
@@ -2103,7 +2109,7 @@ class KrollUploadPrescription:
                                     f"Most Similar {col_name}(s): {', '.join(sorted(top_names))} ({max_score})")
 
                             # copy over most similar drug only if similarity greater then 70%
-                            if max_score > 0.4:     # 0.7
+                            if max_score > 0.7:
                                 search_list = search_list[search_list[col_name].isin(top_names)]
                                 self.logging.info(
                                     f"# of Drugs to search after filter using drug name: {search_list.shape[0]}"
