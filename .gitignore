@@ -55,6 +55,7 @@ coverage.xml
 cover/
 sample/
 current_window_old.txt
+agent-beta.exe
 
 # Translations
 *.mo

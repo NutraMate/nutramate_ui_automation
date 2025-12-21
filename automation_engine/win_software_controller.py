@@ -347,9 +347,21 @@ class WinSoftwareManager:
             List of dicts, each containing:
                 - 'hwnd': Window handle (unique ID)
                 - 'title': Window title
+                - 'coords': (left, top) position
+                - 'size': (width, height)
+                - 'geometry': [left, top, width, height]
         """
         self._refresh_windows()
-        windows = [{'hwnd': hwnd, 'title': title} for hwnd, title in self._windows_cache]
+        windows = []
+        for hwnd, title in self._windows_cache:
+            coords, size = self._get_window_rect(hwnd)
+            windows.append({
+                'hwnd': hwnd,
+                'title': title,
+                'coords': coords,
+                'size': size,
+                'geometry': [coords[0], coords[1], size[0], size[1]]
+            })
         self.logger.info(f"Found {len(windows)} visible windows")
         return windows
 
