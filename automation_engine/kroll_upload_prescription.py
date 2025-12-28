@@ -582,7 +582,10 @@ class KrollUploadPrescription:
                     if not window.get("size"):
                         continue
 
-                    if window["title"] == window_title and window.get("geometry") != self.element_pos["kroll_window"]:
+                    geometry = window.get("geometry", [])
+                    if (window["title"] == window_title and
+                            geometry != self.element_pos["kroll_window"] and
+                            len(geometry) >= 2 and geometry[-2] != 0 and geometry[-1] != 0):
                         self.logging.info(f"[Pop-up] Found {window['title']} ({window.get("geometry")})")
                         self.windows_operator.bring_window_up(window["hwnd"])
 
