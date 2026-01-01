@@ -6,7 +6,6 @@
   <component name="ChangeListManager">
     <list default="true" id="f36e48d6-f109-4311-baa2-fc3078bd81b5" name="Changes" comment="">
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/automation_engine/kroll_upload_prescription.py" beforeDir="false" afterPath="$PROJECT_DIR$/automation_engine/kroll_upload_prescription.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/run.py" beforeDir="false" afterPath="$PROJECT_DIR$/run.py" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
@@ -63,7 +62,7 @@
     &quot;node.js.selected.package.eslint&quot;: &quot;(autodetect)&quot;,
     &quot;node.js.selected.package.tslint&quot;: &quot;(autodetect)&quot;,
     &quot;nodejs_package_manager_path&quot;: &quot;npm&quot;,
-    &quot;settings.editor.selected.configurable&quot;: &quot;com.intellij.pycharm.community.ide.impl.configuration.PythonContentEntriesConfigurable&quot;,
+    &quot;settings.editor.selected.configurable&quot;: &quot;editor.preferences.inline.completion&quot;,
     &quot;to.speed.mode.migration.done&quot;: &quot;true&quot;,
     &quot;vue.rearranger.settings.migration&quot;: &quot;true&quot;
   }
@@ -72,6 +71,9 @@
     <key name="CopyFile.RECENT_KEYS">
       <recent name="I:\NutraMateAI\UIAutomation\automation_engine" />
       <recent name="I:\NutraMateAI\UIAutomation" />
+    </key>
+    <key name="MoveFile.RECENT_KEYS">
+      <recent name="I:\NutraMateAI\UIAutomation\automation_engine" />
     </key>
   </component>
   <component name="RunManager" selected="Python.run">
@@ -203,8 +205,7 @@
   <component name="SharedIndexes">
     <attachedChunks>
       <set>
-        <option value="bundled-js-predefined-d6986cc7102b-3aa1da707db6-JavaScript-PY-252.27397.106" />
-        <option value="bundled-python-sdk-4e2b1448bda8-9a97661f3031-com.jetbrains.pycharm.pro.sharedIndexes.bundled-PY-252.27397.106" />
+        <option value="bundled-python-sdk-a101402ee41c-968fe969f28a-com.jetbrains.pycharm.pro.sharedIndexes.bundled-PY-252.28238.29" />
       </set>
     </attachedChunks>
   </component>
@@ -226,7 +227,15 @@
       <workItem from="1764826003341" duration="15839000" />
       <workItem from="1765108423065" duration="4882000" />
       <workItem from="1765203058750" duration="1363000" />
-      <workItem from="1765277237751" duration="1220000" />
+      <workItem from="1765277237751" duration="7232000" />
+      <workItem from="1765544945468" duration="40483000" />
+      <workItem from="1765771656083" duration="28096000" />
+      <workItem from="1766038465719" duration="11797000" />
+      <workItem from="1766060724060" duration="2026000" />
+      <workItem from="1766144308291" duration="5630000" />
+      <workItem from="1766191436446" duration="34748000" />
+      <workItem from="1766341836732" duration="73000" />
+      <workItem from="1766927696718" duration="49000" />
     </task>
     <servers />
   </component>

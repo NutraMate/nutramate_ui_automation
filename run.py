@@ -189,14 +189,21 @@ if __name__ == "__main__":
     # ---- Action-specific knobs -------------------------------------------- #
     # Upload
     UPLOAD_PATH = r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\Dec 03\DR1.pdf"
-    UPLOAD_PATH = r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\AutoCheck\DR21.pdf"
+    UPLOAD_PATH = r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\dec 16\DU38.pdf"
     # UPLOAD_PATH = r"C:\Users\parag\AppData\Roaming\NutraMate\storage\NBLY\Ewktl.pdf"
 
     # Batch (space-separated folders after --folders)
     BATCH_FOLDERS = [
-        r"C:\data\prescriptions\p1",
-        r"C:\data\prescriptions\p2",
-        r"D:\more\prescriptions\p3",
+        r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\dec 12\DT1.pdf",
+        r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\dec 12\DT2.pdf",
+        r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\dec 12\DT3.pdf",
+        r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\dec 12\DT4.pdf",
+        r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\dec 12\DT5.pdf",
+        r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\dec 12\DT6.pdf",
+        r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\dec 12\DT7.pdf",
+        r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\dec 12\DT8.pdf",
+        r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\dec 12\DT9.pdf",
+        r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\dec 12\DT10.pdf",
     ]
     START_OVER = True  # False -> adds --no-start-over
 
