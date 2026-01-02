@@ -259,6 +259,17 @@ class KrollUploadPrescription:
                 for drug_idx in range(int(curr_rx), rx_count + 1):
                     self.logging.info(f"Step 5: Selecting drug: #{drug_idx}")
 
+                    self.rx_comment += f" Pre-filled;"
+
+                    self.ui_action.ctrl_hotkey("d")
+                    [self.ui_action.action("tab") for _ in range(8)]
+
+                    self.ui_action.ctrl_hotkey("a")
+                    self.ui_action.write_text(self.rx_comment)
+                    self.ui_action.sleep()
+
+                    self.rx_comment = "AI-Filled;"
+
                     ok_x, ok_y = prefilled
                     self.ui_action.click_at(ok_x, ok_y)
                     drugs_filled += 1
@@ -378,14 +389,14 @@ class KrollUploadPrescription:
 
         # open kroll software
         try:
-            if os.path.exists(KROLL_ID_FILE):
-                with open(KROLL_ID_FILE, "r") as f:
-                    data = json.load(f)
-                    kroll_hwnd = data.get("hwnd")
-                    kroll_available = self.windows_operator.is_window_available(kroll_hwnd)
-                    if kroll_available.get('available'):
-                        self.kroll_hwnd = kroll_hwnd
-                        self.logging.info(f"Kroll HWND Existed: {kroll_hwnd}")
+            # if os.path.exists(KROLL_ID_FILE):
+            #     with open(KROLL_ID_FILE, "r") as f:
+            #         data = json.load(f)
+            #         kroll_hwnd = data.get("hwnd")
+            #         kroll_available = self.windows_operator.is_window_available(kroll_hwnd)
+            #         if kroll_available.get('available'):
+            #             self.kroll_hwnd = kroll_hwnd
+            #             self.logging.info(f"Kroll HWND Existed: {kroll_hwnd}")
 
             if not self.kroll_hwnd:
                 kroll_app = self.windows_operator.get_kroll_window()
@@ -399,8 +410,6 @@ class KrollUploadPrescription:
             if not self.kroll_hwnd:
                 self.response_message = "Kroll not found. Please open and login the application."
                 return False
-
-            self.windows_operator.bring_window_up(self.kroll_hwnd, center=True)
 
             current_window = self.windows_operator.get_active_window_info()
             self.element_pos["kroll_window"] = current_window.get('geometry')
@@ -602,6 +611,7 @@ class KrollUploadPrescription:
                         if buttons[press]:
                             px, py = self.get_control_midpoint(buttons[press])
                             self.ui_action.click_at(px, py)
+                            self.ui_action.sleep()
 
                             pop_up_found = True
                             pop_up_counts += 1
