@@ -190,6 +190,23 @@ class KrollUploadPrescription:
             self.logging.info(f"Step 4 completed successfully: Uploaded prescription.")
             self.automation_flow["process_last_step"] = "uploaded-script-file"
 
+            current_window = self.windows_operator.get_active_window_info()
+            current_window_title = current_window.get("title")
+            self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
+
+            if "Scan Image" in current_window_title:
+                buttons = self.filter_controls_by_text(
+                    current_window.get("window_content", []),
+                    labels=["Save"],
+                    partial_match=True
+                )
+
+                button = buttons.get("Save", {})
+                if button:
+                    px, py = self.get_control_midpoint(button)
+                    self.ui_action.click_at(px, py)
+                    self.ui_action.sleep()
+
             # Step 5: Iterate over drugs and update drug data
             rx_count = len(self.pr_data["Medicine-Details"])
             self.logging.info(f"Rx Count: {rx_count}")
@@ -330,7 +347,10 @@ class KrollUploadPrescription:
                 current_window_title = current_window.get("title")
                 self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
 
-                _, pop_ups = self._handle_pop_up_windows(only=["patient_alert", "rx_dropoff_form"])
+
+                _, pop_ups = self._handle_pop_up_windows(only=[
+                    "patient_alert", "rx_dropoff_form", "partial_filled_prescription"
+                ])
 
                 error_pop_up = False
                 for pop_up in pop_ups:
@@ -348,6 +368,8 @@ class KrollUploadPrescription:
                     partial_match=True,
                 )
                 button = buttons["Fill Later"]
+
+                current_window_geom = current_window.get("geometry")
                 if not button or (
                         current_window_geom == self.element_pos["kroll_window"] and "Patient" in current_window_title
                 ):
@@ -885,12 +907,6 @@ class KrollUploadPrescription:
                     current_window_title = current_window.get("title")
                     self.logging.info(f"[ATTACH Rx] Current Window: {current_window_title}")
 
-                    all_windows = self.windows_operator.get_all_windows()
-                    scan_wins = [win for win in all_windows if "Scan Image" in win.get("title")]
-                    self.logging.info(f"Scan Image Windows: {scan_wins}")
-
-                    scan_win = scan_wins[0] if scan_wins else None
-
                     if "Scan Image" in current_window_title:
                         buttons = self.filter_controls_by_text(
                             current_window.get("window_content", []),
@@ -902,10 +918,8 @@ class KrollUploadPrescription:
                         if button:
                             px, py = self.get_control_midpoint(button)
                             self.ui_action.click_at(px, py)
-                            continue
+                            self.ui_action.sleep()
 
-                    elif scan_win:
-                        self.windows_operator.bring_window_up(scan_win["hwnd"])
                         continue
 
                     buttons = self.filter_controls_by_text(
@@ -1102,10 +1116,18 @@ class KrollUploadPrescription:
         return mid_x, mid_y
 
     def _step5__select_rx(self, rx_data: dict) -> bool:
+
         rx_data["Strength"] = rx_data["Strength"].lower().replace(" ", "")
+
         drug_names = (rx_data["BrandName"] + rx_data["GenericName"]).lower()
         if "ramipril" in drug_names:
             rx_data["Form"] = "TAB (Tablet)"
+
+        if not rx_data["GenericName"]:
+            rx_data["GenericName"] = rx_data["DrugName"]
+
+        if not rx_data["BrandName"]:
+            rx_data["BrandName"] = rx_data["DrugName"]
 
         current_screen = self._get_current_screen(looking_for=["drop_off"], action_cmd="f11", repeat_action=True)
 
@@ -1981,6 +2003,7 @@ class KrollUploadPrescription:
                     self.rx_comment += f" Missing DIN(s) {missing_dins} in patient's profile Rxs;"
 
                 existed_rx_db = existed_rx_db[existed_rx_db["SPriority"] != -1].reset_index(drop=True)
+                self.logging.info(f"Rxs - Priority > -1: \n{existed_rx_db.to_markdown()}")
                 if not existed_rx_db.empty:
                     # collect relevant drugs to search - combination or regular drugs
                     asked_generic_name = rx_data.get("GenericName", "")

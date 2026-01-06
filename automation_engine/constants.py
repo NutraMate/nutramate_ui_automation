@@ -34,6 +34,11 @@ POP_UP_WINDOWS = {
         "add_prefix": True,
         "button": "OK"
     },
+    "partial_filled_prescription": {
+        "title": "Are you sure?",
+        "add_prefix": False,
+        "button": "Yes"
+    },
     "open_file": {
         "title": "Open",
         "add_prefix": False,
