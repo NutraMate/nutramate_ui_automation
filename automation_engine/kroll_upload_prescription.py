@@ -1238,10 +1238,8 @@ class KrollUploadPrescription:
             self.logging.info(f"Collect drug from database: {existed_drug_info}")
 
             if existed_drug_info:
-                # self.response_message = f"Unable to find a drug with DIN {existed_drug_din} in the database."
-                # return False, pack_size, change_drug
+                existed_drug_info["strength"] = existed_drug_info["strength"].replace(" ", "")
 
-                # check if strength
                 existed_rx_strength = existed_drug_info["strength"]
                 rx_strength = rx_data.get("Strength", "")
                 self.logging.info(
