@@ -1120,7 +1120,7 @@ class KrollUploadPrescription:
         rx_data["Strength"] = rx_data["Strength"].lower().replace(" ", "")
 
         drug_names = (rx_data["BrandName"] + rx_data["GenericName"]).lower()
-        if "ramipril" in drug_names:
+        if "ramipril" in drug_names or "caplet" in rx_data["Form"].lower():
             rx_data["Form"] = "TAB (Tablet)"
 
         if not rx_data["GenericName"]:
@@ -1699,7 +1699,6 @@ class KrollUploadPrescription:
 
                 else:
                     # Collect all generic equivalent records
-                    seen = set()
                     unique_records = []
 
                     current_screenshot = self.get_table_grid()
@@ -1755,109 +1754,109 @@ class KrollUploadPrescription:
                         df = pd.DataFrame(unique_records)
 
                         self.logging.info(f"Raw Generic Equivalents ({len(df)} records):\n{df.to_markdown()}")
+                        self.logging.info(f"Search Method: {search_method}")
 
                         # Step 1: Remove exact duplicate rows
                         df = df.drop_duplicates().reset_index(drop=True)
                         self.logging.info(f"After removing duplicates: {len(df)} records")
 
-                        # Step 2: Fill missing Pri values
-                        # Pri marks the START of a priority group
-                        # Empty values BETWEEN explicit priorities inherit from previous
-                        # Empty values BEFORE first explicit priority get backfilled
-                        # Empty values AFTER last explicit priority are UNASSIGNED (last priority)
+                        # Step 2: Normalize numeric columns
+                        df["Pri"] = pd.to_numeric(df["Pri"], errors="coerce").replace(0, pd.NA)
+                        df["On Hand"] = pd.to_numeric(
+                            df["On Hand"].astype(str).str.replace(",", "", regex=False).str.strip(),
+                            errors="coerce"
+                        ).fillna(0)
+                        df["Unit Cost"] = pd.to_numeric(df["Unit Cost"], errors="coerce").fillna(0)
 
-                        # Convert Pri to numeric, empty/invalid becomes NaN
-                        df["Pri"] = pd.to_numeric(df["Pri"], errors="coerce")
-                        df["Pri"] = df["Pri"].replace(0, pd.NA)
-
-                        # Find first and last valid priority indices
+                        # Step 3: Fill missing Pri values
+                        # - Leading empty: backfill with first explicit Pri
+                        # - Between explicit: forward fill from previous
+                        # - Trailing empty: mark as unassigned (max_pri + 1)
                         first_valid_idx = df["Pri"].first_valid_index()
                         last_valid_idx = df["Pri"].last_valid_index()
-                        max_pri = df["Pri"].max() if df["Pri"].notna().any() else 0
+                        max_pri = int(df["Pri"].max()) if pd.notna(df["Pri"].max()) else 0
 
-                        # Backfill leading NaNs (records before first explicit Pri)
-                        if first_valid_idx is not None and first_valid_idx > 0:
-                            first_valid_pri = df.loc[first_valid_idx, "Pri"]
-                            df.loc[:first_valid_idx - 1, "Pri"] = first_valid_pri
-                            self.logging.info(
-                                f"Backfilled rows 0-{first_valid_idx - 1} with Pri={int(first_valid_pri)}")
+                        if first_valid_idx is not None:
+                            # Backfill leading NaNs
+                            if first_valid_idx > 0:
+                                df.loc[:first_valid_idx - 1, "Pri"] = df.loc[first_valid_idx, "Pri"]
 
-                        # Forward fill NaNs ONLY between first and last valid priority
-                        if first_valid_idx is not None and last_valid_idx is not None:
-                            df.loc[first_valid_idx:last_valid_idx, "Pri"] = df.loc[
-                                first_valid_idx:last_valid_idx, "Pri"].ffill()
+                            # Forward fill between first and last valid
+                            if last_valid_idx is not None:
+                                df.loc[first_valid_idx:last_valid_idx, "Pri"] = \
+                                    df.loc[first_valid_idx:last_valid_idx, "Pri"].ffill()
 
-                        # Mark trailing NaNs (after last explicit Pri) as unassigned - use max_pri + 1
-                        if last_valid_idx is not None and last_valid_idx < len(df) - 1:
-                            unassigned_pri = int(max_pri) + 1
-                            df.loc[last_valid_idx + 1:, "Pri"] = unassigned_pri
-                            self.logging.info(
-                                f"Marked rows {last_valid_idx + 1}-{len(df) - 1} as unassigned (Pri={unassigned_pri})")
+                            # Mark trailing NaNs as unassigned
+                            if last_valid_idx is not None and last_valid_idx < len(df) - 1:
+                                df.loc[last_valid_idx + 1:, "Pri"] = max_pri + 1
 
-                        # Final cleanup
                         df["Pri"] = df["Pri"].fillna(1).astype(int)
 
                         self.logging.info(
-                            f"After Pri correction:\n{df[['Pri', 'DIN', 'Drug', 'On Hand']].to_markdown()}")
+                            f"After normalization:\n{df[['Pri', 'DIN', 'Drug', 'On Hand']].to_markdown()}")
 
-                        # Step 3: Normalize numeric columns
-                        df["On Hand"] = df["On Hand"].astype(str).str.replace(",", "", regex=False).str.strip()
-                        df["On Hand"] = pd.to_numeric(df["On Hand"], errors="coerce").fillna(0)
-                        df["Unit Cost"] = pd.to_numeric(df["Unit Cost"], errors="coerce").fillna(0)
-
-                        self.logging.info(f"Generic Equivalents (normalized):\n{df.to_markdown()}")
-
-                        # Step 4: Select correct row based on priority groups
-                        # Priority order: 1, 2, 3, ..., unassigned (last)
-                        unique_priorities = sorted(df["Pri"].unique())
-                        self.logging.info(f"Priority groups: {unique_priorities}")
-
+                        # Step 4: Select record based on search_method
                         selected_alt_drug = None
-                        row_num = -1
 
-                        for priority in unique_priorities:
-                            priority_group = df[df["Pri"] == priority]
-                            group_with_stock = priority_group[priority_group["On Hand"] > 0]
+                        def select_best_record(group_df):
+                            """Select record with max On Hand, tie-break by lowest Unit Cost."""
+                            with_stock = group_df[group_df["On Hand"] > 0]
+                            if with_stock.empty:
+                                return None, False
+                            return with_stock.sort_values(
+                                ["On Hand", "Unit Cost"], ascending=[False, True]
+                            ).iloc[0].to_dict(), True
 
-                            priority_label = "Unassigned" if priority == max(
-                                unique_priorities) and priority > max_pri else f"{priority}"
-                            self.logging.info(
-                                f"Priority {priority_label}: {len(priority_group)} records, {len(group_with_stock)} with stock")
+                        if search_method == "generic":
+                            # Ignore priorities, select max On Hand from entire list
+                            self.logging.info("Generic: Selecting max On Hand (ignoring priorities)")
+                            selected_alt_drug, found = select_best_record(df)
 
-                            if not group_with_stock.empty:
-                                # Select record with max On Hand, tie-break by lowest Unit Cost
-                                selected_alt_drug = group_with_stock.sort_values(
-                                    ["On Hand", "Unit Cost"], ascending=[False, True]
-                                ).iloc[0].to_dict()
-                                self.logging.info(
-                                    f"Selected from Priority {priority_label}: DIN={selected_alt_drug['DIN']}, "
-                                    f"Drug={selected_alt_drug['Drug']}, On Hand={selected_alt_drug['On Hand']}")
-                                break
-                            else:
-                                self.logging.info(
-                                    f"Priority {priority_label}: No stock available, checking next priority")
+                            if not found:
+                                self.logging.info("No stock available")
 
-                        # Step 5: Determine row number from original unique_records by matching full record
-                        if selected_alt_drug is not None:
-                            for idx, rc in enumerate(unique_records):
-                                match = (
-                                        str(rc.get("DIN", "")).strip() == str(
-                                    selected_alt_drug.get("DIN", "")).strip() and
-                                        str(rc.get("Drug", "")).strip() == str(
-                                    selected_alt_drug.get("Drug", "")).strip() and
-                                        str(rc.get("Manufacturer", "")).strip() == str(
-                                    selected_alt_drug.get("Manufacturer", "")).strip() and
-                                        str(rc.get("Unit Cost", "")).strip() == str(
-                                    selected_alt_drug.get("Unit Cost", "")).strip()
-                                )
-                                if match:
-                                    row_num = idx
-                                    self.logging.info(f"Matched full record at row {idx}")
+                        elif search_method == "priority":
+                            # Select from top priority only; fallback to first record if no stock
+                            top_pri = df["Pri"].min()
+                            top_group = df[df["Pri"] == top_pri]
+                            self.logging.info(f"Priority: Selecting from top priority group (Pri={top_pri})")
+
+                            selected_alt_drug, found = select_best_record(top_group)
+
+                            if not found:
+                                selected_alt_drug = top_group.iloc[0].to_dict()
+                                self.logging.info(f"No stock in top priority, selecting first record")
+
+                        else:
+                            # Iterate through priority groups, select from first with stock
+                            unique_priorities = sorted(df["Pri"].unique())
+                            self.logging.info(f"Regular: Checking priority groups {unique_priorities}")
+
+                            for pri in unique_priorities:
+                                pri_group = df[df["Pri"] == pri]
+                                pri_label = "Unassigned" if pri > max_pri else str(pri)
+
+                                selected_alt_drug, found = select_best_record(pri_group)
+
+                                self.logging.info(f"Priority {pri_label}: {len(pri_group)} records, "
+                                                  f"{len(pri_group[pri_group['On Hand'] > 0])} with stock")
+
+                                if found:
                                     break
 
-                            self.logging.info(f"Selected Alternative Drug: {selected_alt_drug}")
-                        else:
-                            self.logging.info("No records with On Hand > 0 found in any priority group")
+                        # Step 5: Find row number by matching full record
+                        row_num = -1
+
+                        if selected_alt_drug:
+                            self.logging.info(f"Selected: DIN={selected_alt_drug['DIN']}, "
+                                              f"Drug={selected_alt_drug['Drug']}, On Hand={selected_alt_drug['On Hand']}")
+
+                            match_fields = ["DIN", "Drug", "Manufacturer", "Unit Cost"]
+                            for idx, rc in enumerate(unique_records):
+                                if all(str(rc.get(f, "")).strip() == str(selected_alt_drug.get(f, "")).strip()
+                                       for f in match_fields):
+                                    row_num = idx
+                                    break
 
                         self.logging.info(f"Selecting row number: {row_num}")
 
