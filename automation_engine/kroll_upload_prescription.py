@@ -2356,7 +2356,7 @@ class KrollUploadPrescription:
                 bubble_pack_days = 28
 
             if int(qty) >= bubble_pack_days:
-                qty = bubble_pack_days * (frequency * dosage)
+                qty = bubble_pack_days * dosage
 
             if int(days) >= bubble_pack_days:
                 days = str(bubble_pack_days)
