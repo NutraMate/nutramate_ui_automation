@@ -14,13 +14,14 @@ import requests
 import traceback
 import pyperclip
 import tomllib
+import calendar
 
 import numpy as np
 import pandas as pd
 
 from dateutil import parser
 from pathlib import Path
-from datetime import datetime
+from datetime import date, datetime
 from contextlib import ExitStack
 from rapidfuzz import process, fuzz
 from typing import Dict, Tuple, List, Optional
@@ -129,7 +130,7 @@ class KrollUploadPrescription:
             "adjudication_button": []
         }
 
-        self.rx_comment = "AI-Filled;"
+        self.rx_comment = "AI;"
         self.response_message: str | Exception = ""
         self.status_response: list = []
 
@@ -285,7 +286,7 @@ class KrollUploadPrescription:
                     self.ui_action.write_text(self.rx_comment)
                     self.ui_action.sleep()
 
-                    self.rx_comment = "AI-Filled;"
+                    self.rx_comment = "AI;"
 
                     ok_x, ok_y = prefilled
                     self.ui_action.click_at(ok_x, ok_y)
@@ -2246,7 +2247,7 @@ class KrollUploadPrescription:
                                 self.logging.info(f"Selecting row number: {row_num}")
                                 [self.ui_action.action('down') for _ in range(row_num)]
 
-                                msg = (f"Copy Overed Rx: ({current_drug["BrandName"]},{current_drug["Strength"]}); "
+                                msg = (f"Copied: ({current_drug["BrandName"]},{current_drug["Strength"]}); "
                                        f"{current_drug["Ago"]} Days Ago")
                                 self.logging.info(msg)
                                 self.rx_comment += f" {msg};"
@@ -2333,27 +2334,33 @@ class KrollUploadPrescription:
         self.logging.info(f"Auth QTY: {auth_qty}")
         self.logging.info(f"Days: {days}")
 
+        curr_usage = self._get_current_usage_data(drug_changed)
+
         # ---------- 1.1. Update Quantity, Refills and Days for Nursing  ----------
         if self.patient_info["in_nursing_home"] and not rx_data["PackSize"]:
 
             msg = "Bubble Pack."
+
+            if not curr_usage["days"]:
+                msg = "Review Bubble Pack."
+
+                today = date.today()
+                curr_usage["days"] = calendar.monthrange(today.year, today.month)[1]
+                self.logging.info(f"Days not available, using current month days: {curr_usage['days']}")
+
             self.logging.info(msg)
             self.rx_comment += f" {msg};"
 
-            frequency = rx_data.get("Frequency", 1)
-            if not frequency:
-                frequency = 1
-            self.logging.info(f"[Nursing] Frequency: {frequency}")
-
-            dosage = rx_data.get("Dosage", 1)
-            if not dosage:
+            try:
+                dosage = int(rx_data.get("Dosage", 1))
+            except TypeError:
                 dosage = 1
-            self.logging.info(f"[Nursing] Dosage: {dosage}")
+            self.logging.info(f"[Nursing] Daily Dosage: {dosage}")
 
             try:
-                bubble_pack_days = int(re.sub(r'[^0-9]', '', str(existed_rx.get("Days", "28"))))
+                bubble_pack_days = int(re.sub(r'[^0-9]', '', str(curr_usage["days"])))
             except (TypeError, ValueError):
-                bubble_pack_days = 28
+                bubble_pack_days = curr_usage["days"]
 
             if int(qty) >= bubble_pack_days:
                 qty = bubble_pack_days * dosage
@@ -2365,11 +2372,29 @@ class KrollUploadPrescription:
             self.logging.info(f"[Nursing] Days: {days}")
 
         # ---------- 1.2. Check if SIG change needed ----------
-        change_sig = True
-        if self.check_sig_change_needed and not drug_changed:
-            curr_usage = self._get_current_usage_data()
+        qty = float(qty)
+        auth_qty = float(auth_qty)
+        days = int(days)
 
-            same_days = str(curr_usage["days"]) == str(days)
+        change_sig = True
+
+        current_daily_dose = curr_usage["qty"] / curr_usage["days"]
+
+        new_daily_dose = qty / days
+        same_daily_dose = round(float(current_daily_dose), 3) == round(float(new_daily_dose), 3)
+        self.logging.info(f"Same Daily Dose: {same_daily_dose} ({current_daily_dose}, {new_daily_dose})")
+        if same_daily_dose:
+            change_sig = False
+
+        if change_sig:
+            auth_daily_dose = auth_qty / days
+            same_daily_dose = round(float(current_daily_dose), 3) == round(float(auth_daily_dose), 3)
+            self.logging.info(f"Same Daily Dose (Auth): {same_daily_dose} ({current_daily_dose}, {auth_daily_dose})")
+            if same_daily_dose:
+                change_sig = False
+
+        if change_sig:
+            same_days = round(float(curr_usage["days"]), 0) == round(float(days), 0)
             self.logging.info(f"Same Days: {same_days} ({curr_usage["days"]}, {days})")
 
             qty_changeable_due_to_form = not any(f in rx_data["Form"].lower() for f in ["tablet", "caplet", "capsule"])
@@ -2381,9 +2406,6 @@ class KrollUploadPrescription:
             self.logging.info(f"Same Qty: {same_qty} ({curr_usage["qty"]}, {qty})")
 
             if same_qty and same_days:
-                msg = "Review SIG."
-                self.logging.info(msg)
-                self.rx_comment += f" {msg};"
                 change_sig = False
 
         self.logging.info(f"Change SIG Status: {change_sig}")
@@ -2405,8 +2427,13 @@ class KrollUploadPrescription:
                 self.response_message = "Something went wrong during or after SIG writing. Please try again."
                 return False
         else:
+            msg = "Review SIG."
+            self.logging.info(msg)
+            self.rx_comment += f" {msg};"
+
             self.ui_action.ctrl_hotkey("d")
             self.ui_action.action("tab")
+
         self.ui_action.sleep()
 
         # ---------- 3. Add Quantity, Refills and Days in Kroll  ----------
@@ -2482,38 +2509,43 @@ class KrollUploadPrescription:
         filtered_comment = "; ".join(filtered_parts)
         self.ui_action.write_text(filtered_comment)
 
-        self.rx_comment = "AI-Filled;"
+        self.rx_comment = "AI;"
         self.ui_action.sleep(self.wait_for["finalize_rx"])
 
         return True
 
-    def _get_current_usage_data(self):
+    def _get_current_usage_data(self, drug_changed):
+        curr_sig = ""
+        curr_qty = 0
+        curr_days = 0
 
-        self.ui_action.ctrl_hotkey("d")
+        if not drug_changed:
 
-        self.ui_action.action("tab")
-        self.ui_action.copy()
-        curr_sig = pyperclip.paste()
-        self.logging.info(f"Current SIG: {curr_sig}")
+            self.ui_action.ctrl_hotkey("d")
 
-        if len(self.element_pos["disp_qty"]):
-            px, py = self.element_pos["disp_qty"]
-            self.ui_action.click_at(px, py)
-        else:
             self.ui_action.action("tab")
-        self.ui_action.copy()
-        curr_qty = pyperclip.paste()
-        self.logging.info(f"Current Dispense Qty: {curr_qty}")
+            self.ui_action.copy()
+            curr_sig = pyperclip.paste()
+            self.logging.info(f"Current SIG: {curr_sig}")
 
-        [self.ui_action.action("tab") for _ in range(2)]
-        self.ui_action.copy()
-        curr_days = pyperclip.paste()
-        self.logging.info(f"Current days: {curr_days}")
+            if len(self.element_pos["disp_qty"]):
+                px, py = self.element_pos["disp_qty"]
+                self.ui_action.click_at(px, py)
+            else:
+                self.ui_action.action("tab")
+            self.ui_action.copy()
+            curr_qty = pyperclip.paste()
+            self.logging.info(f"Current Dispense Qty: {curr_qty}")
+
+            [self.ui_action.action("tab") for _ in range(2)]
+            self.ui_action.copy()
+            curr_days = pyperclip.paste()
+            self.logging.info(f"Current days: {curr_days}")
 
         return {
             "sig": curr_sig,
-            "qty": curr_qty,
-            "days": curr_days
+            "qty": float(curr_qty),
+            "days": int(curr_days)
         }
 
     def _click_center(self):
