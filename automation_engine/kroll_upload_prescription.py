@@ -150,7 +150,7 @@ class KrollUploadPrescription:
             step1_details = self.automation_flow["step_1"]
             opened_kroll = getattr(self, step1_details["action"], None)
             if not opened_kroll():
-                return self._return_response(return_type="error")
+                return self._return_response(return_type="error", exit_code=2)
             self.logging.info(f"Step 1 Completed! Opened Kroll")
             self.automation_flow["process_last_step"] = "loaded-kroll"
 
@@ -982,29 +982,52 @@ class KrollUploadPrescription:
             encrypted_pdf_path = pathlib.Path(enc_prescription_path).expanduser()
 
             with ExitStack() as stack:
-                # Build list-style payload (even for a single file), like encrypt_files.py
-                fobj = stack.enter_context(encrypted_pdf_path.open("rb"))
-                files_payload = [
-                    ("files", (encrypted_pdf_path.name, fobj, "application/octet-stream"))
-                ]
+                # Decrypt via REST API with retry logic
+                max_retries = 3
+                retry_delay = 30  # seconds
+                last_error = None
+                decrypted_b64 = None
 
-                # Post list, expect list back: [{"filename": "...", "decrypted": "<base64>"}]
-                resp = requests.post(DECRYPT_ENDPOINT, files=files_payload, timeout=60)
-                resp.raise_for_status()
-                resp_data = resp.json()
+                for attempt in range(1, max_retries + 1):
+                    try:
+                        self.logging.info(f"Attempting decryption (attempt {attempt}/{max_retries})...")
 
-                if not isinstance(resp_data, list) or not resp_data:
-                    raise ValueError("Decryption API returned an unexpected payload (expected non-empty list).")
+                        # Build list-style payload (even for a single file), like encrypt_files.py
+                        fobj = stack.enter_context(encrypted_pdf_path.open("rb"))
+                        files_payload = [
+                            ("files", (encrypted_pdf_path.name, fobj, "application/octet-stream"))
+                        ]
 
-                # Try to find the matching item by filename; fallback to first item
-                item = next(
-                    (it for it in resp_data if it.get("filename") == encrypted_pdf_path.name),
-                    resp_data[0],
-                )
+                        # Post list, expect list back: [{"filename": "...", "decrypted": "<base64>"}]
+                        resp = requests.post(DECRYPT_ENDPOINT, files=files_payload, timeout=60)
+                        resp.raise_for_status()
+                        resp_data = resp.json()
 
-                decrypted_b64 = item.get("decrypted")
-                if not decrypted_b64:
-                    raise ValueError("Decryption API item missing 'decrypted' base64 payload.")
+                        if not isinstance(resp_data, list) or not resp_data:
+                            raise ValueError("Decryption API returned an unexpected payload (expected non-empty list).")
+
+                        # Try to find the matching item by filename; fallback to first item
+                        item = next(
+                            (it for it in resp_data if it.get("filename") == encrypted_pdf_path.name),
+                            resp_data[0],
+                        )
+
+                        decrypted_b64 = item.get("decrypted")
+                        if not decrypted_b64:
+                            raise ValueError("Decryption API item missing 'decrypted' base64 payload.")
+
+                        self.logging.info(f"Decryption successful on attempt {attempt}")
+                        break  # Success - exit retry loop
+
+                    except Exception as e:
+                        last_error = e
+                        if attempt < max_retries:
+                            self.logging.warning(f"Decryption failed on attempt {attempt}/{max_retries}: {str(e)}")
+                            self.logging.info(f"Waiting {retry_delay} seconds before retry...")
+                            time.sleep(retry_delay)
+                        else:
+                            self.logging.error(f"Decryption failed after {max_retries} attempts: {str(e)}")
+                            raise
 
                 # Write the decoded PDF to a temp file (cleaned up when the stack exits)
                 tmp_fd, tmp_path = tempfile.mkstemp(suffix=".pdf")
@@ -1509,7 +1532,7 @@ class KrollUploadPrescription:
                                          f"Please update the correct record in the form.")
 
         for _ in range(self.default_retry):
-            is_pop_up, _ = self._handle_pop_up_windows(only=["drug_alert"])
+            is_pop_up, _ = self._handle_pop_up_windows(only=["drug_alert", "drug_sub"])
             if is_pop_up:
                 continue
 
@@ -2378,7 +2401,7 @@ class KrollUploadPrescription:
 
         change_sig = True
 
-        current_daily_dose = curr_usage["qty"] / curr_usage["days"]
+        current_daily_dose = curr_usage["qty"] / curr_usage["days"] if curr_usage["days"] else 0
 
         new_daily_dose = qty / days
         same_daily_dose = round(float(current_daily_dose), 3) == round(float(new_daily_dose), 3)
@@ -2718,7 +2741,7 @@ class KrollUploadPrescription:
 
         return screen_name
 
-    def _return_response(self, return_type: str = "error") -> dict:
+    def _return_response(self, return_type: str = "error", exit_code: int = 1) -> dict:
 
         error_details = {}
         if return_type == "error" and not isinstance(self.response_message, str):
@@ -2747,6 +2770,7 @@ class KrollUploadPrescription:
         self._save_flow_to_config()
         self.logging.save_log(self.pharmacy_id, prescription_id)
 
+
         available_windows = self.windows_operator.get_all_windows()
         ui_hwnd = ""
         for win in available_windows:
@@ -2754,7 +2778,10 @@ class KrollUploadPrescription:
                 ui_hwnd = win["hwnd"]
 
         full_screen = SCRIPT_TITLE == "NutraMate AI"
-        self.windows_operator.bring_window_up(ui_hwnd, full_screen=full_screen)
+        try:
+            self.windows_operator.bring_window_up(ui_hwnd, full_screen=full_screen, wait_load=False)
+        except Exception:
+            self.ui_action.alt_hotkey("tab")
 
         response = {
             return_type: response_message,
@@ -2763,7 +2790,7 @@ class KrollUploadPrescription:
 
         if return_type == "error":
             print(f"error: {self.response_message}")
-            sys.exit(1)
+            sys.exit(exit_code)
 
         return response
 
