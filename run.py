@@ -189,7 +189,7 @@ if __name__ == "__main__":
     # ---- Action-specific knobs -------------------------------------------- #
     # Upload
     UPLOAD_PATH = r"C:\Users\kroll.KFP\AppData\Roaming\NutraMate\storage\Dec 03\DR1.pdf"
-    UPLOAD_PATH = r"C:\Users\Rx\AppData\Roaming\NutraMate\storage\test\HA37.pdf"
+    UPLOAD_PATH = r"C:\Users\Rx\AppData\Roaming\NutraMate\storage\WorkItem_2026-01-21_11-51\Czuyr.pdf"
 
     # UPLOAD_PATH = r"C:\Users\parag\AppData\Roaming\NutraMate\storage\NBLY\Ewktl.pdf"
 

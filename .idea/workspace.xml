@@ -7,7 +7,8 @@
     <list default="true" id="f36e48d6-f109-4311-baa2-fc3078bd81b5" name="Changes" comment="">
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/automation_engine/kroll_upload_prescription.py" beforeDir="false" afterPath="$PROJECT_DIR$/automation_engine/kroll_upload_prescription.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/automation_engine/logger.py" beforeDir="false" afterPath="$PROJECT_DIR$/automation_engine/logger.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/build_exe.bat" beforeDir="false" afterPath="$PROJECT_DIR$/build_exe.bat" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/prescription_uploader.exe" beforeDir="false" />
       <change beforePath="$PROJECT_DIR$/run.py" beforeDir="false" afterPath="$PROJECT_DIR$/run.py" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />

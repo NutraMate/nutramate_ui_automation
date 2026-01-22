@@ -2332,17 +2332,18 @@ class KrollUploadPrescription:
     def _rx_usage_update(self, rx_data: dict, pack_size: float, existed_rx: dict, drug_changed: bool) -> bool:
 
         # ---------- 1. Collect SIG Quantity, Refills and Days ----------
+        quantity = float(rx_data["Quantity"])
         if rx_data.get("PackSize", False) and pack_size:
-            new_disp_qty = float(rx_data["Quantity"]) / float(pack_size)
+            pack_size = float(pack_size)
+
+            new_disp_qty = rx_data["Quantity"] / pack_size if pack_size else 0
             if new_disp_qty % 1 == 0:
                 new_disp_qty = max(1, int(new_disp_qty))
             else:
-                new_disp_qty = int(float(new_disp_qty)) + 1
+                new_disp_qty = float(new_disp_qty) + 1
 
             self.logging.info(f"Old Disp QTY: {rx_data["Quantity"]}")
             quantity = format(new_disp_qty * float(pack_size), ".2f")
-        else:
-            quantity = rx_data["Quantity"]
 
         qty = quantity
         refills = rx_data.get("Refills", 0)
@@ -2403,14 +2404,14 @@ class KrollUploadPrescription:
 
         current_daily_dose = curr_usage["qty"] / curr_usage["days"] if curr_usage["days"] else 0
 
-        new_daily_dose = qty / days
+        new_daily_dose = qty / days if days else 0
         same_daily_dose = round(float(current_daily_dose), 3) == round(float(new_daily_dose), 3)
         self.logging.info(f"Same Daily Dose: {same_daily_dose} ({current_daily_dose}, {new_daily_dose})")
         if same_daily_dose:
             change_sig = False
 
         if change_sig:
-            auth_daily_dose = auth_qty / days
+            auth_daily_dose = auth_qty / days if days else 0
             same_daily_dose = round(float(current_daily_dose), 3) == round(float(auth_daily_dose), 3)
             self.logging.info(f"Same Daily Dose (Auth): {same_daily_dose} ({current_daily_dose}, {auth_daily_dose})")
             if same_daily_dose:
