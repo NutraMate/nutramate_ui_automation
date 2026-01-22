@@ -19,24 +19,22 @@ WAIT_ACTIVE_WINDOW = 0.15
 WAIT_WINDOW_REFRESH = 0.05
 
 # Window load detection constants
-LOAD_CHECK_INTERVAL = 0.15  # Time between stability checks
-LOAD_STABILITY_CHECKS = 3  # Number of consistent checks required
-LOAD_MAX_WAIT_TIME = 10.0  # Maximum time to wait for window load
-LOAD_RESPONSIVENESS_TIMEOUT = 1000  # Milliseconds for SendMessageTimeout
+LOAD_CHECK_INTERVAL = 0.15
+LOAD_STABILITY_CHECKS = 3
+LOAD_MAX_WAIT_TIME = 10.0
+LOAD_RESPONSIVENESS_TIMEOUT = 1000
 
 
 class WinSoftwareManager:
     _dpi_aware_set = False
 
     def __init__(self, logger):
-        """
-        Initializes the manager for Windows software control.
-
-        Args:
-            logger: Logger instance for output.
-        """
         self.logger = logger
         self._windows_cache = []
+
+    # -------------------------------------------------------------------------
+    # Private Helper Methods
+    # -------------------------------------------------------------------------
 
     def _refresh_windows(self):
         """Enumerates all visible top-level windows and caches their handles and titles."""
@@ -53,12 +51,7 @@ class WinSoftwareManager:
         time.sleep(WAIT_WINDOW_REFRESH)
 
     def _get_window_rect(self, hwnd):
-        """
-        Internal method to extract window rectangle.
-
-        Returns:
-            Tuple of ((left, top), (width, height)).
-        """
+        """Returns ((left, top), (width, height)) for window."""
         try:
             left, top, right, bottom = win32gui.GetWindowRect(hwnd)
             return (left, top), (right - left, bottom - top)
@@ -91,19 +84,7 @@ class WinSoftwareManager:
         return None
 
     def _build_window_info(self, hwnd, title=None, include_class=False, include_content=False, visible_only=True):
-        """
-        Builds standardized window info dictionary.
-
-        Args:
-            hwnd: Window handle.
-            title: Window title (fetched if None).
-            include_class: Include class_name, parent_hwnd, owner_hwnd, process_id.
-            include_content: Include child window content.
-            visible_only: For content extraction, only visible controls.
-
-        Returns:
-            Dict with window information.
-        """
+        """Builds standardized window info dictionary."""
         if title is None:
             title = win32gui.GetWindowText(hwnd)
 
@@ -131,16 +112,7 @@ class WinSoftwareManager:
         return info
 
     def _bring_to_foreground(self, hwnd, title=None):
-        """
-        Consolidated foreground logic - restores and brings window to foreground.
-
-        Args:
-            hwnd: Window handle.
-            title: Window title for logging (fetched if None).
-
-        Returns:
-            bool: True if successful.
-        """
+        """Restores and brings window to foreground."""
         if title is None:
             title = win32gui.GetWindowText(hwnd)
 
@@ -157,12 +129,7 @@ class WinSoftwareManager:
             return True
 
     def _force_foreground_window(self, hwnd):
-        """
-        Alternative method to force a window to foreground when SetForegroundWindow fails.
-
-        Args:
-            hwnd: Window handle to bring to foreground
-        """
+        """Alternative method to force a window to foreground."""
         if not win32process:
             return
 
@@ -197,9 +164,8 @@ class WinSoftwareManager:
 
     def _verify_foreground(self, hwnd):
         """Verify window is foreground, retry once if not."""
-        current_fg = win32gui.GetForegroundWindow()
-        if current_fg != hwnd:
-            self.logger.warning(f"Window {hwnd} not foreground after SetForegroundWindow. Current: {current_fg}")
+        if win32gui.GetForegroundWindow() != hwnd:
+            self.logger.warning(f"Window {hwnd} not foreground. Retrying...")
             try:
                 win32gui.SetForegroundWindow(hwnd)
                 time.sleep(WAIT_FOREGROUND_SET)
@@ -236,15 +202,7 @@ class WinSoftwareManager:
         return count[0]
 
     def _get_content_texts(self, hwnd):
-        """
-        Extract all non-empty text values from child windows.
-
-        Args:
-            hwnd: Window handle.
-
-        Returns:
-            frozenset of non-empty text strings from children.
-        """
+        """Extract all non-empty text values from child windows."""
         texts = set()
 
         def collect_callback(child_hwnd, _):
@@ -265,19 +223,10 @@ class WinSoftwareManager:
 
     def _wait_for_window_load(self, hwnd, max_wait=None):
         """
-        Wait for window to fully load using combined detection approach.
-
-        Combines:
-        1. Child count stability - count stops changing
-        2. Window responsiveness - responds to WM_NULL
-        3. Text content stability - text values from children stop changing
-
-        Args:
-            hwnd: Window handle.
-            max_wait: Maximum wait time in seconds.
-
-        Returns:
-            bool: True if window loaded successfully.
+        Wait for window to fully load using combined detection:
+        1. Window responsiveness
+        2. Child count stability
+        3. Text content stability
         """
         if max_wait is None:
             max_wait = LOAD_MAX_WAIT_TIME
@@ -290,7 +239,6 @@ class WinSoftwareManager:
         self.logger.info(f"Waiting for window {hwnd} to fully load...")
 
         while (time.time() - start_time) < max_wait:
-            # Check 1: Window responsiveness
             if not self._is_window_responsive(hwnd):
                 self.logger.debug("Window not responsive, waiting...")
                 time.sleep(LOAD_CHECK_INTERVAL)
@@ -298,17 +246,14 @@ class WinSoftwareManager:
                 prev_texts = None
                 continue
 
-            # Check 2: Child count stability
             current_child_count = self._get_child_count(hwnd)
-
-            # Check 3: Text content stability
             current_texts = self._get_content_texts(hwnd)
 
             is_stable = (
-                    current_child_count == prev_child_count and
-                    current_child_count > 0 and
-                    current_texts == prev_texts and
-                    len(current_texts) > 0
+                current_child_count == prev_child_count and
+                current_child_count > 0 and
+                current_texts == prev_texts and
+                len(current_texts) > 0
             )
 
             if is_stable:
@@ -320,36 +265,89 @@ class WinSoftwareManager:
             prev_texts = current_texts
 
             self.logger.debug(
-                f"Load check - children: {current_child_count}, texts: {len(current_texts)}, "
-                f"stable: {stable_count}, responsive: True"
+                f"Load check - children: {current_child_count}, texts: {len(current_texts)}, stable: {stable_count}"
             )
 
-            # Window considered loaded when all metrics stable
             if stable_count >= LOAD_STABILITY_CHECKS:
                 elapsed = time.time() - start_time
                 self.logger.info(
-                    f"Window fully loaded in {elapsed:.2f}s "
-                    f"(children: {current_child_count}, texts: {len(current_texts)})"
+                    f"Window fully loaded in {elapsed:.2f}s (children: {current_child_count}, texts: {len(current_texts)})"
                 )
                 return True
 
             time.sleep(LOAD_CHECK_INTERVAL)
 
-        elapsed = time.time() - start_time
-        self.logger.warning(f"Window load timeout after {elapsed:.2f}s")
+        self.logger.warning(f"Window load timeout after {time.time() - start_time:.2f}s")
         return False
+
+    def _extract_window_content(self, hwnd, visible_only=True):
+        """Extracts all child controls and their properties."""
+        controls = []
+
+        def enum_callback(child_hwnd, _):
+            try:
+                is_visible = win32gui.IsWindowVisible(child_hwnd)
+                if visible_only and not is_visible:
+                    return True
+
+                coords, size = self._get_window_rect(child_hwnd)
+                controls.append({
+                    'hwnd': child_hwnd,
+                    'text': win32gui.GetWindowText(child_hwnd),
+                    'class_name': win32gui.GetClassName(child_hwnd),
+                    'control_id': win32gui.GetDlgCtrlID(child_hwnd),
+                    'coords': coords,
+                    'size': size,
+                    'is_visible': is_visible,
+                    'is_enabled': win32gui.IsWindowEnabled(child_hwnd),
+                    'window_styles': win32gui.GetWindowLong(child_hwnd, win32con.GWL_STYLE)
+                })
+            except Exception as e:
+                self.logger.debug(f"Could not extract info from control {child_hwnd}: {e}")
+            return True
+
+        try:
+            win32gui.EnumChildWindows(hwnd, enum_callback, None)
+            controls.sort(key=lambda c: (c['coords'][1], c['coords'][0]))
+        except Exception as e:
+            self.logger.error(f"Error enumerating child windows: {e}")
+
+        return controls
+
+    @staticmethod
+    def _set_dpi_awareness():
+        """Set process DPI awareness for accurate screen measurements."""
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        except (AttributeError, OSError):
+            try:
+                ctypes.windll.user32.SetProcessDPIAware()
+            except (AttributeError, OSError):
+                pass
+
+    @staticmethod
+    def _get_system_dpi(user32):
+        """Get system DPI value."""
+        try:
+            get_dpi_for_system = user32.GetDpiForSystem
+            get_dpi_for_system.restype = ctypes.c_uint
+            return get_dpi_for_system()
+        except AttributeError:
+            hdc = user32.GetDC(0)
+            dpi = ctypes.windll.gdi32.GetDeviceCaps(hdc, 88)  # LOGPIXELSX
+            user32.ReleaseDC(0, hdc)
+            return dpi
+
+    # -------------------------------------------------------------------------
+    # Public Methods
+    # -------------------------------------------------------------------------
 
     def get_all_windows(self):
         """
-        Gets all visible top-level windows with their handles and titles.
+        Gets all visible top-level windows with their handles, titles, and geometry.
 
         Returns:
-            List of dicts, each containing:
-                - 'hwnd': Window handle (unique ID)
-                - 'title': Window title
-                - 'coords': (left, top) position
-                - 'size': (width, height)
-                - 'geometry': [left, top, width, height]
+            List of dicts with 'hwnd', 'title', 'coords', 'size', 'geometry'.
         """
         self._refresh_windows()
         windows = []
@@ -367,10 +365,10 @@ class WinSoftwareManager:
 
     def find_kroll_windows(self, pattern=r'^\d+-.*'):
         """
-        Identifies all possible Kroll application windows matching the pattern.
+        Identifies all Kroll application windows matching the pattern.
 
         Args:
-            pattern (str): Regex pattern to match Kroll window titles.
+            pattern: Regex pattern to match Kroll window titles.
 
         Returns:
             List of dicts with window info, or empty list if none found.
@@ -382,30 +380,93 @@ class WinSoftwareManager:
         for hwnd, title in self._windows_cache:
             if regex.match(title):
                 try:
-                    is_visible = win32gui.IsWindowVisible(hwnd)
-                    is_enabled = win32gui.IsWindowEnabled(hwnd)
-
                     window_info = self._build_window_info(hwnd, title, include_class=True)
-                    window_info['is_visible'] = is_visible
-                    window_info['is_enabled'] = is_enabled
-
+                    window_info['is_visible'] = win32gui.IsWindowVisible(hwnd)
+                    window_info['is_enabled'] = win32gui.IsWindowEnabled(hwnd)
                     kroll_windows.append(window_info)
                     self.logger.info(f"Found Kroll window: '{title}' (hwnd: {hwnd}, size: {window_info['size']})")
-
                 except Exception as e:
                     self.logger.warning(f"Could not get info for window {hwnd}: {e}")
 
         self.logger.info(f"Total Kroll windows found: {len(kroll_windows)}")
         return kroll_windows
 
+    def get_kroll_window(self, pattern=r'^\d+-.*', bring_to_top=True, center=True, wait_load=True):
+        """
+        Finds and manages Kroll window. Selects the window with largest size.
+
+        Args:
+            pattern: Regex pattern to match Kroll window titles.
+            bring_to_top: If True, brings window to foreground.
+            center: If True, centers the window after load.
+            wait_load: If True, waits for window to fully load.
+
+        Returns:
+            Dict containing window info if successful, None otherwise.
+        """
+        try:
+            kroll_windows = self.find_kroll_windows(pattern)
+
+            if not kroll_windows:
+                self.logger.warning(f"No Kroll window found matching pattern: {pattern}")
+                return None
+
+            # Filter windows with valid size
+            valid_windows = [w for w in kroll_windows if w['size'][0] > 0 and w['size'][1] > 0]
+
+            if not valid_windows:
+                self.logger.error("Found Kroll windows but all have invalid size (0, 0)")
+                return None
+
+            # Log available windows
+            self.logger.info(f"Available Kroll windows ({len(valid_windows)}):")
+            for w in valid_windows:
+                area = w['size'][0] * w['size'][1]
+                self.logger.info(f"  - '{w['title']}' (hwnd: {w['hwnd']}, size: {w['size']}, area: {area})")
+
+            # Select window with highest size (area)
+            selected_window = max(valid_windows, key=lambda w: w['size'][0] * w['size'][1])
+            selected_area = selected_window['size'][0] * selected_window['size'][1]
+            self.logger.info(
+                f"Selected Kroll window: '{selected_window['title']}' "
+                f"(hwnd: {selected_window['hwnd']}, size: {selected_window['size']}, area: {selected_area})"
+            )
+
+            kroll_hwnd = selected_window['hwnd']
+            kroll_title = selected_window['title']
+
+            try:
+                if bring_to_top:
+                    self._bring_to_foreground(kroll_hwnd, kroll_title)
+                    time.sleep(WAIT_FOREGROUND_SET)
+
+                if wait_load:
+                    self._wait_for_window_load(kroll_hwnd)
+
+                if center:
+                    self.center_window(kroll_hwnd)
+                    time.sleep(WAIT_WINDOW_MOVE)
+
+                result = self._build_window_info(kroll_hwnd, kroll_title)
+                self.logger.info(f"Kroll window geometry: {result['geometry']}")
+                return result
+
+            except Exception as e:
+                self.logger.error(f"Failed to process Kroll window {kroll_hwnd}: {e}")
+                return None
+
+        except Exception as e:
+            self.logger.error(f"Error managing Kroll window: {e}")
+            return None
+
     def bring_window_to_top(self, hwnd, center=False, wait_load=True):
         """
         Brings a specific window to the foreground by its handle.
 
         Args:
-            hwnd (int): Window handle to bring to top.
-            center (bool): If True, centers the window after bringing to top.
-            wait_load (bool): If True, waits for window to fully load.
+            hwnd: Window handle to bring to top.
+            center: If True, centers the window after bringing to top.
+            wait_load: If True, waits for window to fully load.
 
         Returns:
             Dict containing window info if successful, None otherwise.
@@ -436,219 +497,15 @@ class WinSoftwareManager:
             self.logger.error(f"Error bringing window to top: {e}")
             return None
 
-    def is_window_available(self, hwnd):
-        """
-        Checks if a window handle is valid and available.
-
-        Args:
-            hwnd (int): Window handle to check.
-
-        Returns:
-            Dict with availability info, or None if hwnd is invalid type.
-        """
-        try:
-            if not isinstance(hwnd, int):
-                self.logger.error(f"Invalid hwnd type: {type(hwnd)}, expected int")
-                return None
-
-            exists = win32gui.IsWindow(hwnd)
-
-            if not exists:
-                self.logger.info(f"Window handle {hwnd} does not exist (window closed)")
-                return {
-                    'available': False,
-                    'exists': False,
-                    'visible': False,
-                    'enabled': False,
-                    'title': None,
-                    'message': 'Window does not exist or has been closed'
-                }
-
-            try:
-                title = win32gui.GetWindowText(hwnd)
-                visible = win32gui.IsWindowVisible(hwnd)
-                enabled = win32gui.IsWindowEnabled(hwnd)
-                available = exists and visible
-
-                if available:
-                    message = f"Window '{title}' is available and visible"
-                elif not visible:
-                    message = f"Window '{title}' exists but is hidden"
-                elif not enabled:
-                    message = f"Window '{title}' exists but is disabled"
-                else:
-                    message = f"Window '{title}' exists"
-
-                result = {
-                    'available': available,
-                    'exists': exists,
-                    'visible': visible,
-                    'enabled': enabled,
-                    'title': title,
-                    'message': message
-                }
-
-                self.logger.info(f"Window check for {hwnd}: {message}")
-                return result
-
-            except Exception as e:
-                self.logger.warning(f"Window {hwnd} exists but couldn't get details: {e}")
-                return {
-                    'available': False,
-                    'exists': True,
-                    'visible': False,
-                    'enabled': False,
-                    'title': None,
-                    'message': f'Window exists but details unavailable: {e}'
-                }
-
-        except Exception as e:
-            self.logger.error(f"Error checking window availability: {e}")
-            return {
-                'available': False,
-                'exists': False,
-                'visible': False,
-                'enabled': False,
-                'title': None,
-                'message': f'Error checking window: {e}'
-            }
-
-    def get_active_window_info(self, visible_only=True, wait_load=True):
-        """
-        Retrieves comprehensive information about the currently active (foreground) window.
-
-        Args:
-            visible_only (bool): If True, return only visible child controls. Default True.
-            wait_load (bool): If True, waits for window to fully load before extracting content.
-
-        Returns:
-            Dict containing window info, or None if no active window found.
-        """
-        try:
-            time.sleep(WAIT_ACTIVE_WINDOW)
-
-            hwnd = win32gui.GetForegroundWindow()
-            if not hwnd:
-                self.logger.warning("No active window found.")
-                return None
-
-            if wait_load:
-                self._wait_for_window_load(hwnd)
-
-            info = self._build_window_info(hwnd, include_class=True, include_content=True, visible_only=visible_only)
-
-            self.logger.info(
-                f"Active window: '{info['title']}' (hwnd: {hwnd}) at {info['coords']}, size {info['size']}")
-            self.logger.info(f"Extracted {len(info['window_content'])} child controls")
-            return info
-
-        except Exception as e:
-            self.logger.error(f"Error getting active window info: {e}")
-            return None
-
-    def _extract_window_content(self, hwnd, visible_only=True):
-        """Extracts all child controls and their properties."""
-        controls = []
-
-        def enum_callback(child_hwnd, _):
-            try:
-                is_visible = win32gui.IsWindowVisible(child_hwnd)
-                if visible_only and not is_visible:
-                    return True
-
-                coords, size = self._get_window_rect(child_hwnd)
-
-                controls.append({
-                    'hwnd': child_hwnd,
-                    'text': win32gui.GetWindowText(child_hwnd),
-                    'class_name': win32gui.GetClassName(child_hwnd),
-                    'control_id': win32gui.GetDlgCtrlID(child_hwnd),
-                    'coords': coords,
-                    'size': size,
-                    'is_visible': is_visible,
-                    'is_enabled': win32gui.IsWindowEnabled(child_hwnd),
-                    'window_styles': win32gui.GetWindowLong(child_hwnd, win32con.GWL_STYLE)
-                })
-
-            except Exception as e:
-                self.logger.debug(f"Could not extract info from control {child_hwnd}: {e}")
-
-            return True
-
-        try:
-            win32gui.EnumChildWindows(hwnd, enum_callback, None)
-            controls.sort(key=lambda c: (c['coords'][1], c['coords'][0]))
-        except Exception as e:
-            self.logger.error(f"Error enumerating child windows: {e}")
-
-        return controls
-
-    def get_kroll_window(self, pattern=r'^\d+-.*', bring_to_top=True, center=True, wait_load=True):
-        """
-        Finds and manages Kroll window (title matching pattern like '123-...').
-
-        Args:
-            pattern (str): Regex pattern to match Kroll window titles.
-            bring_to_top (bool): If True, brings window to foreground.
-            center (bool): If True, centers the window after bringing to top.
-            wait_load (bool): If True, waits for window to fully load.
-
-        Returns:
-            Dict containing window info if successful, None otherwise.
-        """
-        try:
-            kroll_windows = self.find_kroll_windows(pattern)
-
-            if not kroll_windows:
-                self.logger.warning(f"No Kroll window found matching pattern: {pattern}")
-                return None
-
-            valid_windows = [w for w in kroll_windows if w['size'][0] > 0 and w['size'][1] > 0]
-
-            if not valid_windows:
-                self.logger.error("Found Kroll windows but all have invalid size (0, 0)")
-                return None
-
-            for window in valid_windows:
-                kroll_hwnd = window['hwnd']
-                kroll_title = window['title']
-
-                try:
-                    if bring_to_top:
-                        self._bring_to_foreground(kroll_hwnd, kroll_title)
-                        time.sleep(WAIT_FOREGROUND_SET)
-
-                    if wait_load:
-                        self._wait_for_window_load(kroll_hwnd)
-
-                    if center:
-                        self.center_window(kroll_hwnd)
-                        time.sleep(WAIT_WINDOW_MOVE)
-
-                    result = self._build_window_info(kroll_hwnd, kroll_title)
-                    self.logger.info(f"Kroll window geometry: {result['geometry']}")
-                    return result
-
-                except Exception as e:
-                    self.logger.warning(f"Failed to process Kroll window {kroll_hwnd}: {e}")
-                    continue
-
-            self.logger.error("All valid Kroll window candidates failed to activate")
-            return None
-
-        except Exception as e:
-            self.logger.error(f"Error managing Kroll window: {e}")
-            return None
-
     def bring_window_up(self, hwnd, full_screen=False, center=False, wait_load=True):
         """
         Brings a window to the foreground by its handle.
 
         Args:
-            hwnd (int): Window handle to bring up.
-            full_screen (bool): If True, the window is maximized.
-            center (bool): If True, centers the window.
-            wait_load (bool): If True, waits for window to fully load.
+            hwnd: Window handle to bring up.
+            full_screen: If True, the window is maximized.
+            center: If True, centers the window.
+            wait_load: If True, waits for window to fully load.
 
         Returns:
             The handle (hwnd) of the window if successful, None otherwise.
@@ -689,6 +546,101 @@ class WinSoftwareManager:
             self.logger.error(f"Error bringing window up: {e}")
             return None
 
+    def is_window_available(self, hwnd):
+        """
+        Checks if a window handle is valid and available.
+
+        Args:
+            hwnd: Window handle to check.
+
+        Returns:
+            Dict with availability info, or None if hwnd is invalid type.
+        """
+        if not isinstance(hwnd, int):
+            self.logger.error(f"Invalid hwnd type: {type(hwnd)}, expected int")
+            return None
+
+        try:
+            exists = win32gui.IsWindow(hwnd)
+
+            if not exists:
+                self.logger.info(f"Window handle {hwnd} does not exist (window closed)")
+                return {
+                    'available': False,
+                    'exists': False,
+                    'visible': False,
+                    'enabled': False,
+                    'title': None,
+                    'message': 'Window does not exist or has been closed'
+                }
+
+            title = win32gui.GetWindowText(hwnd)
+            visible = win32gui.IsWindowVisible(hwnd)
+            enabled = win32gui.IsWindowEnabled(hwnd)
+            available = exists and visible
+
+            if available:
+                message = f"Window '{title}' is available and visible"
+            elif not visible:
+                message = f"Window '{title}' exists but is hidden"
+            elif not enabled:
+                message = f"Window '{title}' exists but is disabled"
+            else:
+                message = f"Window '{title}' exists"
+
+            self.logger.info(f"Window check for {hwnd}: {message}")
+            return {
+                'available': available,
+                'exists': exists,
+                'visible': visible,
+                'enabled': enabled,
+                'title': title,
+                'message': message
+            }
+
+        except Exception as e:
+            self.logger.error(f"Error checking window availability: {e}")
+            return {
+                'available': False,
+                'exists': False,
+                'visible': False,
+                'enabled': False,
+                'title': None,
+                'message': f'Error checking window: {e}'
+            }
+
+    def get_active_window_info(self, visible_only=True, wait_load=True):
+        """
+        Retrieves comprehensive information about the currently active window.
+
+        Args:
+            visible_only: If True, return only visible child controls.
+            wait_load: If True, waits for window to fully load before extracting content.
+
+        Returns:
+            Dict containing window info, or None if no active window found.
+        """
+        try:
+            time.sleep(WAIT_ACTIVE_WINDOW)
+
+            hwnd = win32gui.GetForegroundWindow()
+            if not hwnd:
+                self.logger.warning("No active window found.")
+                return None
+
+            if wait_load:
+                self._wait_for_window_load(hwnd)
+
+            info = self._build_window_info(hwnd, include_class=True, include_content=True, visible_only=visible_only)
+
+            self.logger.info(f"Active window: '{info['title']}' (hwnd: {hwnd}) at {info['coords']}, size {info['size']}")
+            self.logger.info(f"Extracted {len(info['window_content'])} child controls")
+            return info
+
+        except Exception as e:
+            self.logger.error(f"Error getting active window info: {e}")
+            return None
+
     def center_window(self, hwnd):
         """
         Centers the specified window on the screen.
@@ -699,7 +651,7 @@ class WinSoftwareManager:
         Returns:
             Tuple of ((new_left, new_top), width, height).
         """
-        coords, (width, height) = self._get_window_rect(hwnd)
+        _, (width, height) = self._get_window_rect(hwnd)
 
         screen_width = win32api.GetSystemMetrics(win32con.SM_CXSCREEN)
         screen_height = win32api.GetSystemMetrics(win32con.SM_CYSCREEN)
@@ -753,33 +705,10 @@ class WinSoftwareManager:
             message = f"Screen resolution and scaling are correctly set: {width}x{height} at {scaling_percent}%."
         else:
             req_w, req_h = required_res
-            message = (f"Current Screen - {width}x{height} at {scaling_percent}% scaling. "
-                       f"Please update screen resolution to {req_w}x{req_h} and scaling to {required_scaling}%.")
+            message = (
+                f"Current Screen - {width}x{height} at {scaling_percent}% scaling. "
+                f"Please update screen resolution to {req_w}x{req_h} and scaling to {required_scaling}%."
+            )
 
         self.logger.info(message)
         return ok, message
-
-    @staticmethod
-    def _set_dpi_awareness():
-        """Set process DPI awareness for accurate screen measurements."""
-        try:
-            ctypes.windll.shcore.SetProcessDpiAwareness(2)
-        except (AttributeError, OSError):
-            try:
-                ctypes.windll.user32.SetProcessDPIAware()
-            except (AttributeError, OSError):
-                pass
-
-    @staticmethod
-    def _get_system_dpi(user32):
-        """Get system DPI value."""
-        try:
-            get_dpi_for_system = user32.GetDpiForSystem
-            get_dpi_for_system.restype = ctypes.c_uint
-            return get_dpi_for_system()
-        except AttributeError:
-            LOGPIXELSX = 88
-            hdc = user32.GetDC(0)
-            dpi = ctypes.windll.gdi32.GetDeviceCaps(hdc, LOGPIXELSX)
-            user32.ReleaseDC(0, hdc)
-            return dpi

@@ -412,23 +412,13 @@ class KrollUploadPrescription:
 
         # open kroll software
         try:
-            # if os.path.exists(KROLL_ID_FILE):
-            #     with open(KROLL_ID_FILE, "r") as f:
-            #         data = json.load(f)
-            #         kroll_hwnd = data.get("hwnd")
-            #         kroll_available = self.windows_operator.is_window_available(kroll_hwnd)
-            #         if kroll_available.get('available'):
-            #             self.kroll_hwnd = kroll_hwnd
-            #             self.logging.info(f"Kroll HWND Existed: {kroll_hwnd}")
+            kroll_app = self.windows_operator.get_kroll_window()
+            if kroll_app:
+                self.kroll_hwnd = kroll_app.get('hwnd')
 
-            if not self.kroll_hwnd:
-                kroll_app = self.windows_operator.get_kroll_window()
-                if kroll_app:
-                    self.kroll_hwnd = kroll_app.get('hwnd')
-
-                    with open(KROLL_ID_FILE, "w") as f:
-                        json.dump({"hwnd": self.kroll_hwnd}, f)
-                    self.logging.info(f"Created Kroll HWND: {self.kroll_hwnd}")
+                with open(KROLL_ID_FILE, "w") as f:
+                    json.dump({"hwnd": self.kroll_hwnd}, f)
+                self.logging.info(f"Created Kroll HWND: {self.kroll_hwnd}")
 
             if not self.kroll_hwnd:
                 self.response_message = "Kroll not found. Please open and login the application."
@@ -936,6 +926,13 @@ class KrollUploadPrescription:
                         break
 
             self.logging.info(f"[ATTACH Rx] Prescription Saved?: {rx_saved}")
+
+            is_pop_up, _ = self._handle_pop_up_windows(only=["rx_dropoff_form"])
+            if is_pop_up:
+                msg = f"A refill/copy to new todo item already exists for this Rx."
+                self.logging.info(msg)
+                self.response_message = msg
+                return False
 
             if rx_saved:
                 x, y, w, h = self.element_pos["kroll_window"]
