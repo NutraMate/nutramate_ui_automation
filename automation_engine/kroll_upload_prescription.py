@@ -14,13 +14,14 @@ import requests
 import traceback
 import pyperclip
 import tomllib
+import calendar
 
 import numpy as np
 import pandas as pd
 
 from dateutil import parser
 from pathlib import Path
-from datetime import datetime
+from datetime import date, datetime
 from contextlib import ExitStack
 from rapidfuzz import process, fuzz
 from typing import Dict, Tuple, List, Optional
@@ -129,7 +130,7 @@ class KrollUploadPrescription:
             "adjudication_button": []
         }
 
-        self.rx_comment = "AI-Filled;"
+        self.rx_comment = "AI;"
         self.response_message: str | Exception = ""
         self.status_response: list = []
 
@@ -149,7 +150,7 @@ class KrollUploadPrescription:
             step1_details = self.automation_flow["step_1"]
             opened_kroll = getattr(self, step1_details["action"], None)
             if not opened_kroll():
-                return self._return_response(return_type="error")
+                return self._return_response(return_type="error", exit_code=2)
             self.logging.info(f"Step 1 Completed! Opened Kroll")
             self.automation_flow["process_last_step"] = "loaded-kroll"
 
@@ -285,7 +286,7 @@ class KrollUploadPrescription:
                     self.ui_action.write_text(self.rx_comment)
                     self.ui_action.sleep()
 
-                    self.rx_comment = "AI-Filled;"
+                    self.rx_comment = "AI;"
 
                     ok_x, ok_y = prefilled
                     self.ui_action.click_at(ok_x, ok_y)
@@ -411,23 +412,13 @@ class KrollUploadPrescription:
 
         # open kroll software
         try:
-            # if os.path.exists(KROLL_ID_FILE):
-            #     with open(KROLL_ID_FILE, "r") as f:
-            #         data = json.load(f)
-            #         kroll_hwnd = data.get("hwnd")
-            #         kroll_available = self.windows_operator.is_window_available(kroll_hwnd)
-            #         if kroll_available.get('available'):
-            #             self.kroll_hwnd = kroll_hwnd
-            #             self.logging.info(f"Kroll HWND Existed: {kroll_hwnd}")
+            kroll_app = self.windows_operator.get_kroll_window()
+            if kroll_app:
+                self.kroll_hwnd = kroll_app.get('hwnd')
 
-            if not self.kroll_hwnd:
-                kroll_app = self.windows_operator.get_kroll_window()
-                if kroll_app:
-                    self.kroll_hwnd = kroll_app.get('hwnd')
-
-                    with open(KROLL_ID_FILE, "w") as f:
-                        json.dump({"hwnd": self.kroll_hwnd}, f)
-                    self.logging.info(f"Created Kroll HWND: {self.kroll_hwnd}")
+                with open(KROLL_ID_FILE, "w") as f:
+                    json.dump({"hwnd": self.kroll_hwnd}, f)
+                self.logging.info(f"Created Kroll HWND: {self.kroll_hwnd}")
 
             if not self.kroll_hwnd:
                 self.response_message = "Kroll not found. Please open and login the application."
@@ -936,6 +927,13 @@ class KrollUploadPrescription:
 
             self.logging.info(f"[ATTACH Rx] Prescription Saved?: {rx_saved}")
 
+            is_pop_up, _ = self._handle_pop_up_windows(only=["rx_dropoff_form"])
+            if is_pop_up:
+                msg = f"A refill/copy to new todo item already exists for this Rx."
+                self.logging.info(msg)
+                self.response_message = msg
+                return False
+
             if rx_saved:
                 x, y, w, h = self.element_pos["kroll_window"]
                 cx = int(x + w / 2)
@@ -981,29 +979,52 @@ class KrollUploadPrescription:
             encrypted_pdf_path = pathlib.Path(enc_prescription_path).expanduser()
 
             with ExitStack() as stack:
-                # Build list-style payload (even for a single file), like encrypt_files.py
-                fobj = stack.enter_context(encrypted_pdf_path.open("rb"))
-                files_payload = [
-                    ("files", (encrypted_pdf_path.name, fobj, "application/octet-stream"))
-                ]
+                # Decrypt via REST API with retry logic
+                max_retries = 3
+                retry_delay = 30  # seconds
+                last_error = None
+                decrypted_b64 = None
 
-                # Post list, expect list back: [{"filename": "...", "decrypted": "<base64>"}]
-                resp = requests.post(DECRYPT_ENDPOINT, files=files_payload, timeout=60)
-                resp.raise_for_status()
-                resp_data = resp.json()
+                for attempt in range(1, max_retries + 1):
+                    try:
+                        self.logging.info(f"Attempting decryption (attempt {attempt}/{max_retries})...")
 
-                if not isinstance(resp_data, list) or not resp_data:
-                    raise ValueError("Decryption API returned an unexpected payload (expected non-empty list).")
+                        # Build list-style payload (even for a single file), like encrypt_files.py
+                        fobj = stack.enter_context(encrypted_pdf_path.open("rb"))
+                        files_payload = [
+                            ("files", (encrypted_pdf_path.name, fobj, "application/octet-stream"))
+                        ]
 
-                # Try to find the matching item by filename; fallback to first item
-                item = next(
-                    (it for it in resp_data if it.get("filename") == encrypted_pdf_path.name),
-                    resp_data[0],
-                )
+                        # Post list, expect list back: [{"filename": "...", "decrypted": "<base64>"}]
+                        resp = requests.post(DECRYPT_ENDPOINT, files=files_payload, timeout=60)
+                        resp.raise_for_status()
+                        resp_data = resp.json()
 
-                decrypted_b64 = item.get("decrypted")
-                if not decrypted_b64:
-                    raise ValueError("Decryption API item missing 'decrypted' base64 payload.")
+                        if not isinstance(resp_data, list) or not resp_data:
+                            raise ValueError("Decryption API returned an unexpected payload (expected non-empty list).")
+
+                        # Try to find the matching item by filename; fallback to first item
+                        item = next(
+                            (it for it in resp_data if it.get("filename") == encrypted_pdf_path.name),
+                            resp_data[0],
+                        )
+
+                        decrypted_b64 = item.get("decrypted")
+                        if not decrypted_b64:
+                            raise ValueError("Decryption API item missing 'decrypted' base64 payload.")
+
+                        self.logging.info(f"Decryption successful on attempt {attempt}")
+                        break  # Success - exit retry loop
+
+                    except Exception as e:
+                        last_error = e
+                        if attempt < max_retries:
+                            self.logging.warning(f"Decryption failed on attempt {attempt}/{max_retries}: {str(e)}")
+                            self.logging.info(f"Waiting {retry_delay} seconds before retry...")
+                            time.sleep(retry_delay)
+                        else:
+                            self.logging.error(f"Decryption failed after {max_retries} attempts: {str(e)}")
+                            raise
 
                 # Write the decoded PDF to a temp file (cleaned up when the stack exits)
                 tmp_fd, tmp_path = tempfile.mkstemp(suffix=".pdf")
@@ -1508,7 +1529,7 @@ class KrollUploadPrescription:
                                          f"Please update the correct record in the form.")
 
         for _ in range(self.default_retry):
-            is_pop_up, _ = self._handle_pop_up_windows(only=["drug_alert"])
+            is_pop_up, _ = self._handle_pop_up_windows(only=["drug_alert", "drug_sub"])
             if is_pop_up:
                 continue
 
@@ -2246,7 +2267,7 @@ class KrollUploadPrescription:
                                 self.logging.info(f"Selecting row number: {row_num}")
                                 [self.ui_action.action('down') for _ in range(row_num)]
 
-                                msg = (f"Copy Overed Rx: ({current_drug["BrandName"]},{current_drug["Strength"]}); "
+                                msg = (f"Copied: ({current_drug["BrandName"]},{current_drug["Strength"]}); "
                                        f"{current_drug["Ago"]} Days Ago")
                                 self.logging.info(msg)
                                 self.rx_comment += f" {msg};"
@@ -2308,17 +2329,18 @@ class KrollUploadPrescription:
     def _rx_usage_update(self, rx_data: dict, pack_size: float, existed_rx: dict, drug_changed: bool) -> bool:
 
         # ---------- 1. Collect SIG Quantity, Refills and Days ----------
+        quantity = float(rx_data["Quantity"])
         if rx_data.get("PackSize", False) and pack_size:
-            new_disp_qty = float(rx_data["Quantity"]) / float(pack_size)
+            pack_size = float(pack_size)
+
+            new_disp_qty = rx_data["Quantity"] / pack_size if pack_size else 0
             if new_disp_qty % 1 == 0:
                 new_disp_qty = max(1, int(new_disp_qty))
             else:
-                new_disp_qty = int(float(new_disp_qty)) + 1
+                new_disp_qty = float(new_disp_qty) + 1
 
             self.logging.info(f"Old Disp QTY: {rx_data["Quantity"]}")
             quantity = format(new_disp_qty * float(pack_size), ".2f")
-        else:
-            quantity = rx_data["Quantity"]
 
         qty = quantity
         refills = rx_data.get("Refills", 0)
@@ -2333,27 +2355,33 @@ class KrollUploadPrescription:
         self.logging.info(f"Auth QTY: {auth_qty}")
         self.logging.info(f"Days: {days}")
 
+        curr_usage = self._get_current_usage_data(drug_changed)
+
         # ---------- 1.1. Update Quantity, Refills and Days for Nursing  ----------
         if self.patient_info["in_nursing_home"] and not rx_data["PackSize"]:
 
             msg = "Bubble Pack."
+
+            if not curr_usage["days"]:
+                msg = "Review Bubble Pack."
+
+                today = date.today()
+                curr_usage["days"] = calendar.monthrange(today.year, today.month)[1]
+                self.logging.info(f"Days not available, using current month days: {curr_usage['days']}")
+
             self.logging.info(msg)
             self.rx_comment += f" {msg};"
 
-            frequency = rx_data.get("Frequency", 1)
-            if not frequency:
-                frequency = 1
-            self.logging.info(f"[Nursing] Frequency: {frequency}")
-
-            dosage = rx_data.get("Dosage", 1)
-            if not dosage:
+            try:
+                dosage = int(rx_data.get("Dosage", 1))
+            except TypeError:
                 dosage = 1
-            self.logging.info(f"[Nursing] Dosage: {dosage}")
+            self.logging.info(f"[Nursing] Daily Dosage: {dosage}")
 
             try:
-                bubble_pack_days = int(re.sub(r'[^0-9]', '', str(existed_rx.get("Days", "28"))))
+                bubble_pack_days = int(re.sub(r'[^0-9]', '', str(curr_usage["days"])))
             except (TypeError, ValueError):
-                bubble_pack_days = 28
+                bubble_pack_days = curr_usage["days"]
 
             if int(qty) >= bubble_pack_days:
                 qty = bubble_pack_days * dosage
@@ -2365,11 +2393,29 @@ class KrollUploadPrescription:
             self.logging.info(f"[Nursing] Days: {days}")
 
         # ---------- 1.2. Check if SIG change needed ----------
-        change_sig = True
-        if self.check_sig_change_needed and not drug_changed:
-            curr_usage = self._get_current_usage_data()
+        qty = float(qty)
+        auth_qty = float(auth_qty)
+        days = int(days)
 
-            same_days = str(curr_usage["days"]) == str(days)
+        change_sig = True
+
+        current_daily_dose = curr_usage["qty"] / curr_usage["days"] if curr_usage["days"] else 0
+
+        new_daily_dose = qty / days if days else 0
+        same_daily_dose = round(float(current_daily_dose), 3) == round(float(new_daily_dose), 3)
+        self.logging.info(f"Same Daily Dose: {same_daily_dose} ({current_daily_dose}, {new_daily_dose})")
+        if same_daily_dose:
+            change_sig = False
+
+        if change_sig:
+            auth_daily_dose = auth_qty / days if days else 0
+            same_daily_dose = round(float(current_daily_dose), 3) == round(float(auth_daily_dose), 3)
+            self.logging.info(f"Same Daily Dose (Auth): {same_daily_dose} ({current_daily_dose}, {auth_daily_dose})")
+            if same_daily_dose:
+                change_sig = False
+
+        if change_sig:
+            same_days = round(float(curr_usage["days"]), 0) == round(float(days), 0)
             self.logging.info(f"Same Days: {same_days} ({curr_usage["days"]}, {days})")
 
             qty_changeable_due_to_form = not any(f in rx_data["Form"].lower() for f in ["tablet", "caplet", "capsule"])
@@ -2381,9 +2427,6 @@ class KrollUploadPrescription:
             self.logging.info(f"Same Qty: {same_qty} ({curr_usage["qty"]}, {qty})")
 
             if same_qty and same_days:
-                msg = "Review SIG."
-                self.logging.info(msg)
-                self.rx_comment += f" {msg};"
                 change_sig = False
 
         self.logging.info(f"Change SIG Status: {change_sig}")
@@ -2405,8 +2448,13 @@ class KrollUploadPrescription:
                 self.response_message = "Something went wrong during or after SIG writing. Please try again."
                 return False
         else:
+            msg = "Review SIG."
+            self.logging.info(msg)
+            self.rx_comment += f" {msg};"
+
             self.ui_action.ctrl_hotkey("d")
             self.ui_action.action("tab")
+
         self.ui_action.sleep()
 
         # ---------- 3. Add Quantity, Refills and Days in Kroll  ----------
@@ -2482,38 +2530,43 @@ class KrollUploadPrescription:
         filtered_comment = "; ".join(filtered_parts)
         self.ui_action.write_text(filtered_comment)
 
-        self.rx_comment = "AI-Filled;"
+        self.rx_comment = "AI;"
         self.ui_action.sleep(self.wait_for["finalize_rx"])
 
         return True
 
-    def _get_current_usage_data(self):
+    def _get_current_usage_data(self, drug_changed):
+        curr_sig = ""
+        curr_qty = 0
+        curr_days = 0
 
-        self.ui_action.ctrl_hotkey("d")
+        if not drug_changed:
 
-        self.ui_action.action("tab")
-        self.ui_action.copy()
-        curr_sig = pyperclip.paste()
-        self.logging.info(f"Current SIG: {curr_sig}")
+            self.ui_action.ctrl_hotkey("d")
 
-        if len(self.element_pos["disp_qty"]):
-            px, py = self.element_pos["disp_qty"]
-            self.ui_action.click_at(px, py)
-        else:
             self.ui_action.action("tab")
-        self.ui_action.copy()
-        curr_qty = pyperclip.paste()
-        self.logging.info(f"Current Dispense Qty: {curr_qty}")
+            self.ui_action.copy()
+            curr_sig = pyperclip.paste()
+            self.logging.info(f"Current SIG: {curr_sig}")
 
-        [self.ui_action.action("tab") for _ in range(2)]
-        self.ui_action.copy()
-        curr_days = pyperclip.paste()
-        self.logging.info(f"Current days: {curr_days}")
+            if len(self.element_pos["disp_qty"]):
+                px, py = self.element_pos["disp_qty"]
+                self.ui_action.click_at(px, py)
+            else:
+                self.ui_action.action("tab")
+            self.ui_action.copy()
+            curr_qty = pyperclip.paste()
+            self.logging.info(f"Current Dispense Qty: {curr_qty}")
+
+            [self.ui_action.action("tab") for _ in range(2)]
+            self.ui_action.copy()
+            curr_days = pyperclip.paste()
+            self.logging.info(f"Current days: {curr_days}")
 
         return {
             "sig": curr_sig,
-            "qty": curr_qty,
-            "days": curr_days
+            "qty": float(curr_qty),
+            "days": int(curr_days)
         }
 
     def _click_center(self):
@@ -2686,7 +2739,7 @@ class KrollUploadPrescription:
 
         return screen_name
 
-    def _return_response(self, return_type: str = "error") -> dict:
+    def _return_response(self, return_type: str = "error", exit_code: int = 1) -> dict:
 
         error_details = {}
         if return_type == "error" and not isinstance(self.response_message, str):
@@ -2715,6 +2768,7 @@ class KrollUploadPrescription:
         self._save_flow_to_config()
         self.logging.save_log(self.pharmacy_id, prescription_id)
 
+
         available_windows = self.windows_operator.get_all_windows()
         ui_hwnd = ""
         for win in available_windows:
@@ -2722,7 +2776,10 @@ class KrollUploadPrescription:
                 ui_hwnd = win["hwnd"]
 
         full_screen = SCRIPT_TITLE == "NutraMate AI"
-        self.windows_operator.bring_window_up(ui_hwnd, full_screen=full_screen)
+        try:
+            self.windows_operator.bring_window_up(ui_hwnd, full_screen=full_screen, wait_load=False)
+        except Exception:
+            self.ui_action.alt_hotkey("tab")
 
         response = {
             return_type: response_message,
@@ -2731,7 +2788,7 @@ class KrollUploadPrescription:
 
         if return_type == "error":
             print(f"error: {self.response_message}")
-            sys.exit(1)
+            sys.exit(exit_code)
 
         return response
 

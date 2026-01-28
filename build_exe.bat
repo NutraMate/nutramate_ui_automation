@@ -20,4 +20,11 @@ nuitka ^
   --windows-console-mode=force ^
   local_run.py
 
+REM === Cleanup temporary build folders ===
+echo Cleaning up temporary build folders...
+if exist "local_run.build" rmdir /s /q "local_run.build"
+if exist "local_run.dist" rmdir /s /q "local_run.dist"
+if exist "local_run.onefile-build" rmdir /s /q "local_run.onefile-build"
+echo Cleanup complete.
+
 pause

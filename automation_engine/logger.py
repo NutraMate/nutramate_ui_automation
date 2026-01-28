@@ -4,6 +4,7 @@ import sys
 import base64
 import tempfile
 import requests
+import time
 
 from pathlib import Path
 from contextlib import ExitStack
@@ -68,21 +69,42 @@ class Logger:
                     response = prescription_extraction.upload_log(session, pharmacy_id, prescription_id, tmp_log_path)
                     self.info(f"LOG SERVER: {response}")
 
-                # 2️⃣  Encrypt via REST API
-                files_payload = [
-                    ("files", ("logs.log", open(tmp_log_path, "rb"), "application/octet-stream"))
-                ]
-                try:
-                    resp = requests.post(ENCRYPT_ENDPOINT, files=files_payload, timeout=60)
-                finally:
-                    for _, (__, fobj, ___) in files_payload:
-                        fobj.close()
+                # 2️⃣  Encrypt via REST API with retry logic
+                max_retries = 3
+                retry_delay = 30  # seconds
+                last_error = None
 
-                resp.raise_for_status()
-                resp_data = resp.json()
+                for attempt in range(1, max_retries + 1):
+                    try:
+                        self.info(f"Attempting encryption (attempt {attempt}/{max_retries})...")
 
-                if not resp_data or "encrypted" not in resp_data[0]:
-                    raise ValueError("Encryption API did not return expected data.")
+                        files_payload = [
+                            ("files", ("logs.log", open(tmp_log_path, "rb"), "application/octet-stream"))
+                        ]
+                        try:
+                            resp = requests.post(ENCRYPT_ENDPOINT, files=files_payload, timeout=60)
+                        finally:
+                            for _, (__, fobj, ___) in files_payload:
+                                fobj.close()
+
+                        resp.raise_for_status()
+                        resp_data = resp.json()
+
+                        if not resp_data or "encrypted" not in resp_data[0]:
+                            raise ValueError("Encryption API did not return expected data.")
+
+                        self.info(f"Encryption successful on attempt {attempt}")
+                        break  # Success - exit retry loop
+
+                    except Exception as e:
+                        last_error = e
+                        if attempt < max_retries:
+                            self.warning(f"Encryption failed on attempt {attempt}/{max_retries}: {str(e)}")
+                            self.info(f"Waiting {retry_delay} seconds before retry...")
+                            time.sleep(retry_delay)
+                        else:
+                            self.error(f"Encryption failed after {max_retries} attempts: {str(e)}")
+                            raise
 
                 # 3️⃣  Decode Base64 and save ciphertext to final path
                 final_path = Path(log_file_path).expanduser()
