@@ -1,7 +1,10 @@
 {
   "permissions": {
     "allow": [
-      "Bash(python:*)"
+      "Bash(python:*)",
+      "Bash(git -C \"I:\\\\NutraMateAI\\\\UIAutomation\" diff automation_engine/microservices/pharmacy_drugs.py)",
+      "Bash(git -C \"I:\\\\NutraMateAI\\\\UIAutomation\" log --oneline -5)",
+      "Bash(git add:*)"
     ]
   }
 }

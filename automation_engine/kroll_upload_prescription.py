@@ -1144,6 +1144,11 @@ class KrollUploadPrescription:
         if "ramipril" in drug_names or "caplet" in rx_data["Form"].lower():
             rx_data["Form"] = "TAB (Tablet)"
 
+        drug_form = rx_data.get("Form", "")
+        rx_form_base = drug_form.split()[0].upper() if drug_form else ""
+        if not isinstance(rx_data.get("InterchangableForms"), list):
+            rx_data["InterchangableForms"] = [rx_form_base] if rx_form_base else []
+
         if not rx_data["GenericName"]:
             rx_data["GenericName"] = rx_data["DrugName"]
 
@@ -2057,7 +2062,7 @@ class KrollUploadPrescription:
                                 elif sim_score > 0.6:
                                     d_rc_status = closet_status
 
-                        rx_form = drug_db.get("form", "")
+                        rx_form = drug_db.get("form", "").upper()
                         rx_form = "TAB" if rx_form == "CPL" else rx_form
                         drug_names = (drug_db.get("generic_name", "") + drug_db.get("brand_name", "")).lower()
                         if "ramipril" in drug_names:
@@ -2117,27 +2122,29 @@ class KrollUploadPrescription:
                         search_list['BrandName'] = search_list['BrandName'].apply(self.normalize_hcl)
 
                         # filter using form
-                        asked_form = rx_data.get("Form", "")
-                        asked_form = asked_form.split("(")[0]
+                        interchangeable_forms = rx_data.get("InterchangableForms", [])
+                        interchangeable_forms = [f.upper() for f in interchangeable_forms]
 
                         unique_forms = search_list["Form"].unique()
-                        if not all(not s.strip() for s in unique_forms):
-                            rxs_forms_similarity = [
-                                {uq_rx_form: self._words_similarity(uq_rx_form, asked_form, "Form")}
-                                for uq_rx_form in unique_forms
-                            ]
-                            self.logging.info(f"Unique Forms Similarities: {rxs_forms_similarity}")
-                            max_score = max(score for d in rxs_forms_similarity for score in d.values())
-                            top_forms = {form for d in rxs_forms_similarity for form, score in d.items() if
-                                         score == max_score}
-                            self.logging.info(
-                                f"Proceeding with Form(s): {', '.join(sorted(top_forms))} (score={max_score})")
 
-                            search_list = search_list[search_list["Form"].isin(top_forms)]
-                            self.logging.info(f"# of Drugs to search after form filter: {search_list.shape[0]}")
+                        if not all(not s.strip() for s in unique_forms):
+                            form_scores = {
+                                uq_form: 1 if uq_form.upper() in interchangeable_forms else 0
+                                for uq_form in unique_forms
+                            }
+                            self.logging.info(f"Form Scores: {form_scores}")
+
+                            max_score = max(form_scores.values())
+
+                            if max_score > 0:
+                                top_forms = {form for form, score in form_scores.items() if score == max_score}
+                                self.logging.info(
+                                    f"Proceeding with Form(s): {', '.join(sorted(top_forms))} (score={max_score})")
+
+                                search_list = search_list[search_list["Form"].isin(top_forms)]
+                                self.logging.info(f"# of Drugs to search after form filter: {search_list.shape[0]}")
                         else:
                             max_score = 1
-                            top_forms = []
 
                         if max_score > 0.5:
                             if filtered_with == "brand":
@@ -2280,8 +2287,8 @@ class KrollUploadPrescription:
                                 self.logging.info(msg)
                                 self.rx_comment += f" {msg};"
                         else:
-                            self.rx_comment += (f" Closest form found {', '.join(sorted(top_forms))}({max_score}) "
-                                                f"for {asked_form};")
+                            self.rx_comment += f" Forms Looking: {interchangeable_forms} -- Available {unique_forms};"
+
                     else:
                         tag = "combination" if asked_combination_drug else "non-combination"
                         self.rx_comment += f" No {tag} drugs, matched to {rx_name},{rx_strength};"
