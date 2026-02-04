@@ -3036,33 +3036,36 @@ class KrollUploadPrescription:
             output_path: Path to save the cropped grid image
         """
 
-        screenshot = self.ui_action.screenshot()
-        current_window = self.windows_operator.get_active_window_info()
-
         kr_x, kr_y, kr_w, kr_h = self.element_pos["kroll_window"]
 
-        window_content = current_window.get('window_content', [])
+        for _ in range(self.default_retry):
+            screenshot = self.ui_action.screenshot()
+            current_window = self.windows_operator.get_active_window_info()
 
-        for window in window_content:
-            if window.get('class_name') == 'TKwwDBGrid' and window.get('is_visible', 0):
-                coords = window.get('coords')
-                size = window.get('size')
+            window_content = current_window.get('window_content', [])
 
-                if coords and size:
-                    x, y = coords
-                    w, h = size
+            for window in window_content:
+                if window.get('class_name') == 'TKwwDBGrid' and window.get('is_visible', 0):
+                    coords = window.get('coords')
+                    size = window.get('size')
 
-                    # Adjust coordinates relative to Kroll window
-                    x = x - kr_x
-                    y = y - kr_y
+                    if coords and size:
+                        x, y = coords
+                        w, h = size
 
-                    # Crop the grid area
-                    cropped = screenshot.crop((x, y, x + w, y + h))
+                        # Adjust coordinates relative to Kroll window
+                        x = x - kr_x
+                        y = y - kr_y
 
-                    # Save cropped image
-                    if output_path:
-                        cropped.save(output_path)
+                        # Crop the grid area
+                        cropped = screenshot.crop((x, y, x + w, y + h))
 
-                    return cropped
+                        # Save cropped image
+                        if output_path:
+                            cropped.save(output_path)
+
+                        return cropped
+
+            self.ui_action.sleep()
 
         return None
