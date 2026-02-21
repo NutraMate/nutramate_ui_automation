@@ -22,9 +22,21 @@ nuitka ^
 
 REM === Cleanup temporary build folders ===
 echo Cleaning up temporary build folders...
-if exist "local_run.build" rmdir /s /q "local_run.build"
-if exist "local_run.dist" rmdir /s /q "local_run.dist"
-if exist "local_run.onefile-build" rmdir /s /q "local_run.onefile-build"
+powershell -ExecutionPolicy Bypass -Command ^
+  "Start-Sleep -Seconds 3; ^
+   foreach ($d in @('local_run.build','local_run.dist','local_run.onefile-build')) { ^
+     if (Test-Path $d) { ^
+       Write-Host ('Removing ' + $d + '...'); ^
+       Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue; ^
+       if (Test-Path $d) { ^
+         Write-Host ('Retrying ' + $d + '...'); ^
+         Start-Sleep -Seconds 2; ^
+         Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue; ^
+       }; ^
+       if (Test-Path $d) { Write-Host ('ERROR: Failed to remove ' + $d) } ^
+       else { Write-Host ('Removed ' + $d + ' successfully.') } ^
+     } ^
+   }"
 echo Cleanup complete.
 
 pause

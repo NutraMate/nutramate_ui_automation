@@ -56,7 +56,7 @@ cover/
 sample/
 current_window_old.txt
 agent-beta.exe
-.claude
+.claude/
 
 # Translations
 *.mo

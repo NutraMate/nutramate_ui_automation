@@ -1146,7 +1146,8 @@ class KrollUploadPrescription:
 
         drug_form = rx_data.get("Form", "")
         rx_form_base = drug_form.split()[0].upper() if drug_form else ""
-        if not isinstance(rx_data.get("InterchangableForms"), list):
+
+        if not rx_data.get("InterchangableForms") or not isinstance(rx_data["InterchangableForms"], list):
             rx_data["InterchangableForms"] = [rx_form_base] if rx_form_base else []
 
         if not rx_data["GenericName"]:
@@ -1154,6 +1155,8 @@ class KrollUploadPrescription:
 
         if not rx_data["BrandName"]:
             rx_data["BrandName"] = rx_data["DrugName"]
+
+        print(rx_data)
 
         current_screen = self._get_current_screen(looking_for=["drop_off"], action_cmd="f11", repeat_action=True)
 
@@ -2336,42 +2339,33 @@ class KrollUploadPrescription:
     def _rx_usage_update(self, rx_data: dict, pack_size: float, existed_rx: dict, drug_changed: bool) -> bool:
 
         # ---------- 1. Collect SIG Quantity, Refills and Days ----------
-        quantity = float(rx_data["Quantity"])
-        if rx_data.get("PackSize", False) and pack_size:
+        qty = float(rx_data["Quantity"])
+
+        if rx_data.get("PackSize") and pack_size:
             pack_size = float(pack_size)
+            self.logging.info(f"Old Disp QTY: {qty}")
 
-            new_disp_qty = rx_data["Quantity"] / pack_size if pack_size else 0
-            if new_disp_qty % 1 == 0:
-                new_disp_qty = max(1, int(new_disp_qty))
-            else:
-                new_disp_qty = float(new_disp_qty) + 1
+            new_disp_qty = qty / pack_size
+            new_disp_qty = max(1, int(new_disp_qty)) if new_disp_qty % 1 == 0 else int(new_disp_qty) + 1
+            qty = float(format(new_disp_qty * pack_size, ".2f"))
 
-            self.logging.info(f"Old Disp QTY: {rx_data["Quantity"]}")
-            quantity = format(new_disp_qty * float(pack_size), ".2f")
-
-        qty = quantity
         refills = rx_data.get("Refills", 0)
         auth_qty = rx_data.get("AuthorizedQuantity", "")
-        if not auth_qty or rx_data.get("PackSize", False):
-            auth_qty = (refills + 1) * float(qty)
+        if not auth_qty or rx_data.get("PackSize"):
+            auth_qty = (refills + 1) * qty
 
         days = rx_data.get("Days", 30)
 
-        self.logging.info(f"DISP QTY: {qty}")
-        self.logging.info(f"Refills: {refills}")
-        self.logging.info(f"Auth QTY: {auth_qty}")
-        self.logging.info(f"Days: {days}")
+        self.logging.info(f"DISP QTY: {qty} | Refills: {refills} | Auth QTY: {auth_qty} | Days: {days}")
 
         curr_usage = self._get_current_usage_data(drug_changed)
 
-        # ---------- 1.1. Update Quantity, Refills and Days for Nursing  ----------
-        if self.patient_info["in_nursing_home"] and not rx_data["PackSize"]:
-
+        # ---------- 1.1. Update Quantity, Refills and Days for Nursing ----------
+        if self.patient_info["in_nursing_home"] and not rx_data.get("PackSize"):
             msg = "Bubble Pack."
 
             if not curr_usage["days"]:
                 msg = "Review Bubble Pack."
-
                 today = date.today()
                 curr_usage["days"] = calendar.monthrange(today.year, today.month)[1]
                 self.logging.info(f"Days not available, using current month days: {curr_usage['days']}")
@@ -2379,10 +2373,7 @@ class KrollUploadPrescription:
             self.logging.info(msg)
             self.rx_comment += f" {msg};"
 
-            try:
-                dosage = int(rx_data.get("Dosage", 1))
-            except TypeError:
-                dosage = 1
+            dosage = int(rx_data.get("Dosage", 1) or 1)
             self.logging.info(f"[Nursing] Daily Dosage: {dosage}")
 
             try:
@@ -2390,14 +2381,13 @@ class KrollUploadPrescription:
             except (TypeError, ValueError):
                 bubble_pack_days = curr_usage["days"]
 
-            if int(qty) >= bubble_pack_days:
+            if qty >= bubble_pack_days:
                 qty = bubble_pack_days * dosage
 
             if int(days) >= bubble_pack_days:
-                days = str(bubble_pack_days)
+                days = bubble_pack_days
 
-            self.logging.info(f"[Nursing] DISP QTY: {qty}")
-            self.logging.info(f"[Nursing] Days: {days}")
+            self.logging.info(f"[Nursing] DISP QTY: {qty} | Days: {days}")
 
         # ---------- 1.2. Check if SIG change needed ----------
         qty = float(qty)
@@ -2405,33 +2395,33 @@ class KrollUploadPrescription:
         days = int(days)
 
         change_sig = True
+        curr_days = curr_usage["days"] or 1
+        curr_qty = curr_usage["qty"]
 
-        current_daily_dose = curr_usage["qty"] / curr_usage["days"] if curr_usage["days"] else 0
+        current_daily_dose = round(curr_qty / curr_days, 3)
+        new_daily_dose = round(qty / days, 3) if days else 0
+        auth_daily_dose = round(auth_qty / days, 3) if days else 0
 
-        new_daily_dose = qty / days if days else 0
-        same_daily_dose = round(float(current_daily_dose), 3) == round(float(new_daily_dose), 3)
+        same_daily_dose = current_daily_dose == new_daily_dose
         self.logging.info(f"Same Daily Dose: {same_daily_dose} ({current_daily_dose}, {new_daily_dose})")
+
         if same_daily_dose:
+            change_sig = False
+        elif current_daily_dose == auth_daily_dose:
+            self.logging.info(f"Same Daily Dose (Auth): True ({current_daily_dose}, {auth_daily_dose})")
             change_sig = False
 
         if change_sig:
-            auth_daily_dose = auth_qty / days if days else 0
-            same_daily_dose = round(float(current_daily_dose), 3) == round(float(auth_daily_dose), 3)
-            self.logging.info(f"Same Daily Dose (Auth): {same_daily_dose} ({current_daily_dose}, {auth_daily_dose})")
-            if same_daily_dose:
-                change_sig = False
+            same_days = round(curr_days) == days
+            self.logging.info(f"Same Days: {same_days} ({curr_days}, {days})")
 
-        if change_sig:
-            same_days = round(float(curr_usage["days"]), 0) == round(float(days), 0)
-            self.logging.info(f"Same Days: {same_days} ({curr_usage["days"]}, {days})")
+            qty_changeable = not any(f in rx_data.get("Form", "").lower() for f in ["tablet", "caplet", "capsule"])
+            if self.check_qty_change_needed and same_days and qty_changeable:
+                self.logging.info("Quantity will remain same!")
+                qty = curr_qty
 
-            qty_changeable_due_to_form = not any(f in rx_data["Form"].lower() for f in ["tablet", "caplet", "capsule"])
-            if self.check_qty_change_needed and same_days and qty_changeable_due_to_form:
-                self.logging.info(f"Quantity will remain same!")
-                qty = curr_usage["qty"]
-
-            same_qty = round(float(curr_usage["qty"]), 3) == round(float(qty), 3)
-            self.logging.info(f"Same Qty: {same_qty} ({curr_usage["qty"]}, {qty})")
+            same_qty = round(curr_qty, 3) == round(qty, 3)
+            self.logging.info(f"Same Qty: {same_qty} ({curr_qty}, {qty})")
 
             if same_qty and same_days:
                 change_sig = False
@@ -2440,7 +2430,7 @@ class KrollUploadPrescription:
 
         # ---------- 2. Add SIG Instruction in Kroll ----------
         if change_sig:
-            sig = " " if not len(rx_data["Sig-Instruction"]) else rx_data["Sig-Instruction"]
+            sig = rx_data.get("Sig-Instruction", " ") or " "
             if self.patient_info["age"] <= 14:
                 sig = sig.replace("TAKE", "GIVE")
 
@@ -2450,24 +2440,20 @@ class KrollUploadPrescription:
             self.ui_action.ctrl_hotkey("a")
             self.ui_action.write_text(text=sig, interval=0.03)
 
-            current_screen = self._get_current_screen(looking_for=["drop_off"])
-            if current_screen != "drop_off":
+            if self._get_current_screen(looking_for=["drop_off"]) != "drop_off":
                 self.response_message = "Something went wrong during or after SIG writing. Please try again."
                 return False
         else:
-            msg = "Review SIG."
-            self.logging.info(msg)
-            self.rx_comment += f" {msg};"
-
+            self.logging.info("Review SIG.")
+            self.rx_comment += " Review SIG.;"
             self.ui_action.ctrl_hotkey("d")
             self.ui_action.action("tab")
 
         self.ui_action.sleep()
 
-        # ---------- 3. Add Quantity, Refills and Days in Kroll  ----------
-        if len(self.element_pos["disp_qty"]):
-            px, py = self.element_pos["disp_qty"]
-            self.ui_action.click_at(px, py)
+        # ---------- 3. Add Quantity, Refills and Days in Kroll ----------
+        if self.element_pos.get("disp_qty"):
+            self.ui_action.click_at(*self.element_pos["disp_qty"])
         else:
             self.ui_action.action("tab")
 
@@ -2476,10 +2462,8 @@ class KrollUploadPrescription:
         self.ui_action.action("tab")
         self.ui_action.sleep(0.5)
 
-        if len(self.element_pos["auth_qty"]):
-            px, py = self.element_pos["auth_qty"]
-            self.ui_action.click_at(px, py)
-
+        if self.element_pos.get("auth_qty"):
+            self.ui_action.click_at(*self.element_pos["auth_qty"])
             self.ui_action.ctrl_hotkey("a")
             self.ui_action.write_text(text=auth_qty)
         else:
@@ -2491,15 +2475,15 @@ class KrollUploadPrescription:
         self.ui_action.ctrl_hotkey("a")
         self.ui_action.write_text(text=days)
 
-        # ---------- 3. Collect Rx-Status and Add in Kroll  ----------
+        # ---------- 4. Collect Rx-Status and Add in Kroll ----------
         rx_status = rx_data.get("Rx-Status", "auto").lower()
         if rx_status == "auto":
             rx_status = "fill"
-            if existed_rx:
-                if "Due" in existed_rx:
-                    self.logging.info(f"Existed Rx Due: {existed_rx["Due"]}")
-                    if str(existed_rx["Due"].replace(" ", "")) and "-" not in str(existed_rx["Due"]):
-                        rx_status = "unfill"
+            if existed_rx and "Due" in existed_rx:
+                due = str(existed_rx["Due"]).replace(" ", "")
+                self.logging.info(f"Existed Rx Due: {existed_rx['Due']}")
+                if due and "-" not in due:
+                    rx_status = "unfill"
 
         self.logging.info(f"Rx Status: {rx_status}")
 
@@ -2512,29 +2496,24 @@ class KrollUploadPrescription:
 
             rx_date = self.pr_data.get("Rx-Date", "")
             try:
-                if rx_date:
-                    parsed_date = parser.parse(rx_date, dayfirst=True)
-                    rx_date = parsed_date.strftime("%d/%m/%Y")
-                else:
-                    rx_date = datetime.today().strftime("%d/%m/%Y")
+                parsed_date = parser.parse(rx_date, dayfirst=True) if rx_date else datetime.today()
+                rx_date = parsed_date.strftime("%d/%m/%Y")
             except:
                 rx_date = datetime.today().strftime("%d/%m/%Y")
 
             self.logging.info(f"Rx Date: {rx_date}")
-            if rx_date:
-                rx_date_str = rx_date.replace("/", "")
-                self.ui_action.write_text(text=rx_date_str)
-
+            self.ui_action.write_text(text=rx_date.replace("/", ""))
             self.ui_action.action("tab")
         else:
             [self.ui_action.action("tab") for _ in range(2)]
 
-        self.status_response.append(f"{rx_data["DrugName"]}: "
-                                    f"{self.rx_comment.replace("AI-Filled;", "").strip()}")
+        # ---------- 5. Add Comment ----------
+        self.status_response.append(f"{rx_data['DrugName']}: {self.rx_comment.replace('AI-Filled;', '').strip()}")
 
-        parts = self.rx_comment.split(';')
-        filtered_parts = [part.strip() for part in parts if not re.search(r'\bDIN\b', part, re.IGNORECASE)]
-        filtered_comment = "; ".join(filtered_parts)
+        filtered_comment = "; ".join(
+            part.strip() for part in self.rx_comment.split(';')
+            if not re.search(r'\bDIN\b', part, re.IGNORECASE)
+        )
         self.ui_action.write_text(filtered_comment)
 
         self.rx_comment = "AI;"
