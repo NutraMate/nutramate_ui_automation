@@ -6,7 +6,21 @@
       "Bash(git -C \"I:\\\\NutraMateAI\\\\UIAutomation\" log --oneline -5)",
       "Bash(git add:*)",
       "Bash(git commit:*)",
-      "Bash(git push)"
+      "Bash(git push)",
+      "Bash(cmd.exe /c \"cd /d I:\\\\NutraMateAI\\\\UIAutomation && build_exe.bat\")",
+      "Bash(cmd.exe /c \"I:\\\\NutraMateAI\\\\UIAutomation\\\\build_exe.bat\")",
+      "Bash(cmd.exe /c \"cd /d I:\\\\NutraMateAI\\\\UIAutomation && mkdir local_run.build && mkdir local_run.dist && mkdir local_run.onefile-build && mkdir local_run.build\\\\subdir1\\\\subdir2 && echo test > local_run.build\\\\subdir1\\\\subdir2\\\\testfile.txt && echo test > local_run.dist\\\\testfile.txt && echo test > local_run.onefile-build\\\\testfile.txt && dir /b local_run.*\")",
+      "Bash(powershell.exe -Command \"Get-ChildItem ''I:\\\\NutraMateAI\\\\UIAutomation'' -Filter ''local_run*'' -Directory | Select-Object -ExpandProperty Name\")",
+      "Bash(powershell.exe -Command:*)",
+      "Bash(Select-Object -ExpandProperty Name } else { Write-Host 'No build folders remain - cleanup successful!' })",
+      "Bash(\")",
+      "Bash(powershell.exe -ExecutionPolicy Bypass -File \"I:\\\\NutraMateAI\\\\UIAutomation\\\\test_cleanup.ps1\")",
+      "Bash(cmd.exe /c \"I:\\\\NutraMateAI\\\\UIAutomation\\\\test_cleanup.bat\")",
+      "Bash(cmd.exe /c \"I:\\\\NutraMateAI\\\\UIAutomation\\\\test_cleanup.bat > I:\\\\NutraMateAI\\\\UIAutomation\\\\test_output.txt 2>&1\")",
+      "Bash(powershell.exe -ExecutionPolicy Bypass -File \"I:\\\\NutraMateAI\\\\UIAutomation\\\\cleanup_now.ps1\")",
+      "Bash(powershell.exe -ExecutionPolicy Bypass -File \"I:\\\\NutraMateAI\\\\UIAutomation\\\\test_cleanup2.ps1\")",
+      "Bash(powershell.exe -ExecutionPolicy Bypass -Command \"Remove-Item ''I:\\\\NutraMateAI\\\\UIAutomation\\\\test_cleanup2.ps1'',''I:\\\\NutraMateAI\\\\UIAutomation\\\\cleanup_now.ps1'' -Force -ErrorAction SilentlyContinue; Get-Item ''I:\\\\NutraMateAI\\\\UIAutomation\\\\prescription_uploader.exe'' | Select-Object Name,@{N=''SizeMB'';E={[math]::Round\\($_Length/1MB,1\\)}},LastWriteTime\")",
+      "Bash(powershell.exe -ExecutionPolicy Bypass -Command \"Remove-Item ''I:\\\\NutraMateAI\\\\UIAutomation\\\\test_cleanup2.ps1'',''I:\\\\NutraMateAI\\\\UIAutomation\\\\cleanup_now.ps1'' -Force -ErrorAction SilentlyContinue; Get-ChildItem ''I:\\\\NutraMateAI\\\\UIAutomation\\\\prescription_uploader.exe'' | Format-List Name,Length,LastWriteTime\")"
     ]
   }
 }
